@@ -1,0 +1,116 @@
+#pragma once
+#include "moves_body.hpp"
+
+namespace moves {
+inline float toward(float from, float to, float rate, float dt) { return to + (from - to) * std::exp(-rate * dt); }
+inline V flat(V v) { return {v.x, 0, v.z}; }
+inline float angleBetween(V a, V b) { return std::acos(std::clamp(use::dot(use::unit(a), use::unit(b)), -1.f, 1.f)) / use::turnsToRadians; }
+
+struct Slide {
+    static constexpr float least = 4.4f, stop = 2.3f, friction = 3.4f, most = 6.9f, longest = 3, rest = 0.9f;
+    bool on = false;
+    V way;
+    float speed = 0, time = 0, wait = 0;
+
+    bool start(V velocity) {
+        float now = use::length(flat(velocity));
+        if (on || wait > 0 || now < least) return false;
+        on = true, way = use::unit(flat(velocity)), speed = std::min(now, most), time = 0;
+        return true;
+    }
+    void end() {
+        if (on) wait = rest;
+        on = false;
+    }
+    void step(V wish, V ground, float dt) {
+        wait = std::max(0.f, wait - dt);
+        if (!on) return;
+        float slope = std::clamp(use::dot(use::unit(ground), way), -0.5f, 0.5f);
+        speed = std::min(speed + (slope * 7 - friction) * dt, most);
+        V side = use::cross({0, 1, 0}, way);
+        way = use::unit(way + side * (std::clamp(use::dot(wish, side), -1.f, 1.f) * 0.7f * dt));
+        time += dt;
+        if (speed < stop || time > longest) end();
+    }
+};
+
+struct Ledge {
+    float height = 0, reach = 0, past = 0;
+    bool over = false;
+};
+struct Vault {
+    static constexpr float lowest = 0.55f, highest = 1.9f, clearance = 0.06f;
+    bool on = false;
+    float height = 0, along = 0, time = 0, stuck = 0, risen = 0, gone = 0;
+
+    static bool fits(const Ledge& l) { return l.height >= lowest && l.height <= highest && l.reach < 0.75f; }
+    void start(const Ledge& l) { *this = {true, l.height + clearance, l.reach + (l.over ? l.past + 0.45f : 0.42f)}; }
+    float upSpeed() const { return use::mix(3.4f, 2.3f, use::ramp(height, 0.6f, 1.9f)); }
+    V step(V moved, float dt) {
+        risen += moved.y, gone += moved.z, time += dt;
+        bool up = risen < height - 0.01f;
+        stuck = std::abs(moved.y) + std::abs(moved.z) < 0.2f * dt ? stuck + dt : 0;
+        if (gone >= along - 0.01f || stuck > 0.25f || time > 2) on = false;
+        if (!on) return {};
+        float rise = up ? std::min(upSpeed(), (height - risen) / std::max(dt, 0.001f)) : 0;
+        float beside = use::ramp(risen, height * 0.75f, height);
+        float forward = std::min(2.6f * beside, (along - gone) / std::max(dt, 0.001f));
+        return {0, rise, forward};
+    }
+    float share() const { return use::clamp01((risen / std::max(0.1f, height) + gone / std::max(0.1f, along)) / 2); }
+};
+
+struct Tackle {
+    static constexpr float range = 1.95f, windup = 0.45f, lost = 2.5f, dodge = 45, run = 3.6f;
+    enum State { Calm, Lunge, Missed, Caught };
+    State state = Calm;
+    float time = 0, wait = 0, beside = 0;
+    V heading;
+
+    State step(float distance, V velocity, bool allowed, float chance, float roll, float dt) {
+        wait = std::max(0.f, wait - dt), time += dt;
+        V way = flat(velocity);
+        bool running = use::length(way) > run;
+        if (state == Lunge) return allowed ? lunge(distance, way) : (state = Calm);
+        state = Calm;
+        beside = allowed && running && distance < range ? beside + dt : 0;
+        if (beside < 0.2f || wait > 0) return state;
+        beside = 0;
+        if (roll >= chance) return wait = 1.5f, state;
+        heading = way, time = 0;
+        return state = Lunge;
+    }
+    State lunge(float distance, V way) {
+        bool turned = use::length(way) > 1.5f && angleBetween(way, heading) > dodge;
+        if (turned || distance > lost) return wait = 5, state = Missed;
+        if (time < windup) return state;
+        return wait = 20, state = Caught;
+    }
+};
+
+struct Fall {
+    static constexpr float down = 0.5f, extra = 4, rising = 0.75f;
+    bool on = false;
+    float time = 0, up = 0, least = 1.9f;
+    void start(float seconds) { *this = {true, 0, 0, seconds}; }
+    void rise() { if (on && up <= 0) up = 0.0001f; }
+    bool step(bool held, float dt) {
+        if (!on) return false;
+        time += dt;
+        if (up > 0 || (time > least && !held) || time > least + extra) up += dt;
+        if (up >= rising) on = false;
+        return on;
+    }
+    float lying() const { return use::ramp(time, 0.05f, down) * (1 - use::ramp(up, 0, rising)); }
+};
+
+struct Ladder {
+    float rung = 0.3f, height = 0, distance = 0.42f, side = 0.2f, settle = 0, top = 9;
+};
+Figure sliding(float time, float lean);
+Figure climbing(const Ladder& l);
+Figure vaulting(float height, float reach, float risen, float share);
+Figure fallen(float down, float time);
+Figure lunging(float time, V victim);
+Figure mixed(const Figure& a, const Figure& b, float t);
+}

@@ -1,10 +1,12 @@
 #include "drinks.hpp"
 #include "game.hpp"
+#include "goods.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
 #include "module.hpp"
 #include "servers.hpp"
 #include "style.hpp"
+#include "swig.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -87,6 +89,14 @@ static int indexOf(const std::string& id) {
     return b ? int(b - bottles().data()) : -1;
 }
 
+static unsigned glassesIn(const std::vector<Object*>& slots) {
+    unsigned found = 0;
+    for (Object* slot : slots)
+        if (Object* item = itemIn(slot))
+            if (const goods::Good* g = goods::goodOf(weapons::idOf(item)); g && !g->tray()) found |= 1u << g->glass;
+    return found;
+}
+
 static void publish() {
     std::map<int, int> left;
     for (Object* slot : carried())
@@ -94,6 +104,7 @@ static void publish() {
             if (int i = indexOf(weapons::idOf(item)); i >= 0 && valueOf(item) > 0) left[i] += valueOf(item);
     View v;
     for (auto [i, n] : left) v.shelf.push_back({i, n});
+    v.glasses = glassesIn(carried());
     v.matched = weapons::contentOpen();
     Object* any = weapons::findDefinition(houseMixes()[0].id);
     int one = 1;
@@ -104,6 +115,13 @@ static void publish() {
         v.known = known;
     }
     show(std::move(v));
+}
+
+static unsigned colourOf(const Recipe& r) {
+    float sum[3] = {}, all = 0;
+    for (auto [part, amount] : r.parts)
+        for (int i = 0; i < 3; i++) sum[i] += (partInfo[part].color >> (16 - 8 * i) & 255) * amount * partInfo[part].body, all += i ? 0 : amount * partInfo[part].body;
+    return all > 0 ? unsigned(sum[0] / all) << 16 | unsigned(sum[1] / all) << 8 | unsigned(sum[2] / all) : 0xC99A4A;
 }
 
 static bool finished(const std::string& id, int value) {
@@ -140,6 +158,7 @@ static std::string serve(const Order& o) {
     Result r = judge(o.mix);
     if (!weapons::allow(r.recipe->id)) return "";
     auto slots = carried();
+    if (!(glassesIn(slots) >> o.mix.glass & 1)) return std::string("You need a ") + glassInfo[o.mix.glass].name + " for that. The gas station and the boutique sell glasses.";
     std::map<int, int> used;
     for (auto [bottle, amount] : o.used) used[bottle] += std::max(amount, 0);
     for (auto [bottle, amount] : used)
@@ -180,13 +199,22 @@ static Object* heldAgain(const std::string& id) {
     return nullptr;
 }
 
-static void swallowed(const std::string& id) {
+static int swallowed(const std::string& id) {
     int change = -1;
     Object* item = heldAgain(id);
     if (item) il::call(item, "ChangeValue", {&change});
     static bool told;
     if (!told) logf("drinks: drank from %s, %d left", id.c_str(), item ? valueOf(item) : -1);
     told = true;
+    if (!item) return -1;
+    return bottleOf(id) ? valueOf(item) : unpackValue(valueOf(item)).sips;
+}
+
+static substances::Vessel vesselOf(const std::string& id) {
+    using substances::Vessel;
+    if (const Bottle* b = bottleOf(id)) return b->part != Beer ? Vessel::Flask : std::string(b->model) == "beer_can" ? Vessel::Can : Vessel::Bottle;
+    Glass glass = cocktailOf(id)->glass;
+    return glass == Shot ? Vessel::Shot : glass == Goblet ? Vessel::Stem : Vessel::Tumbler;
 }
 
 static void drink(Object* item, const std::string& id) {
@@ -194,7 +222,14 @@ static void drink(Object* item, const std::string& id) {
     const Bottle* b = bottleOf(id);
     if (b && !b->drinkable()) return weapons::say(std::string("Press ") + (char)barKey.load() + " to mix with it.");
     int value = valueOf(item);
-    if (!finished(id, value)) substances::consume(doseOf(id, value), [id] { swallowed(id); });
+    if (finished(id, value)) return;
+    substances::Swallow s{doseOf(id, value), vesselOf(id)};
+    s.left = b ? value : unpackValue(value).sips, s.full = b ? b->servings : glassInfo[cocktailOf(id)->glass].sips;
+    s.abv = abvOf(id, value);
+    s.colour = b ? partInfo[b->part].color : colourOf(*cocktailOf(id));
+    s.sealed = b && b->part == Beer && value == b->servings;
+    s.take = [id] { return swallowed(id); };
+    substances::drink(s);
 }
 
 static bool handsFree(const Frame& f) {
@@ -263,7 +298,7 @@ static void prompt() {
     ImGuiIO& io = ImGui::GetIO();
     ui::G = servers::uiScale(io.DisplaySize.y);
     float alpha = std::min({1.f, age * 5, (5 - age) * 2});
-    std::string text = holdsDrink ? "Left click to drink" : "";
+    std::string text = holdsDrink ? "Click to sip, hold to keep drinking" : "";
     if (holding >= 0) text += (text.empty() ? "" : "     ") + std::string(1, (char)barKey.load()) + " to mix";
     ImVec2 size = ui::measure(text.c_str(), 14);
     ImVec2 at{(io.DisplaySize.x - size.x) / 2, io.DisplaySize.y - 128 * ui::G};
@@ -299,6 +334,9 @@ static void demoTick() {
     }
     demoDrink();
     View v;
+    char owned[8] = "63";
+    GetEnvironmentVariableA("LEET_GLASSES", owned, sizeof owned);
+    v.glasses = atoi(owned);
     for (int i = 0; i < (int)left.size(); i++)
         if (left[i] > 0) v.shelf.push_back({i, left[i]});
     v.known = known;
@@ -312,12 +350,12 @@ static void draw() {
 }
 
 static void settings() {
-    static const std::string letters = "NKLOPUY";
+    static const std::string letters = "NLOPUY";
     std::vector<std::string> names;
     for (char c : letters) names.push_back(std::string(1, c));
     int at = (int)letters.find((char)barKey.load());
     if (ui::gameDropdown("Open the drinks counter", names, at, 90) && at >= 0) barKey = letters[at], save();
-    ui::hintText("Hold a bottle and press this key to mix. Left click drinks from it.");
+    ui::hintText("Hold a bottle and press this key to mix. Click takes a sip, holding the button keeps drinking.");
 }
 
 static void demo() {

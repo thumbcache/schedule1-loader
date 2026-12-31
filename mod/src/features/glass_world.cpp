@@ -123,7 +123,7 @@ static bool shownAt(Object* renderer, bool ours) {
     return ours || !il::value(il::call(renderer, "get_forceRenderingOff"), false);
 }
 
-static void cast(Body& b, Object* t) {
+static void cast(Body& b, Object* t, bool road, Vec3 ahead) {
     Object* renderer = component(t, "MeshRenderer");
     Object* filter = renderer ? component(t, "MeshFilter") : nullptr;
     const Mould* mould = filter ? mouldOf(il::call(filter, "get_sharedMesh")) : nullptr;
@@ -139,6 +139,7 @@ static void cast(Body& b, Object* t) {
         s.pane = &pane;
         s.owner = slots[pane.owner];
         s.flat = flatten(pane, scale);
+        if (road) s.make = dot(turned(pose.turn, s.flat.n), ahead) > 0.35f ? cut::Make::Laminated : cut::Make::Tempered;
         Vec3 centre = pose.out(s.flat.at(cut::middle(s.flat.rim)));
         bool twin = false;
         for (auto& o : b.sites) {
@@ -149,14 +150,14 @@ static void cast(Body& b, Object* t) {
     }
 }
 
-static void search(Body& b, Object* t, int depth) {
+static void search(Body& b, Object* t, int depth, bool road, Vec3 ahead) {
     if (depth > 10 || b.parts.size() > 40) return;
     Object* owner = il::call(t, "get_gameObject");
     if (!owner || !il::value(il::call(owner, "get_activeSelf"), false)) return;
-    cast(b, t);
+    cast(b, t, road, ahead);
     int count = il::value(il::call(t, "get_childCount"), 0);
     for (int i = 0; i < count; i++)
-        if (Object* child = il::call(t, "GetChild", {&i}); il::alive(child)) search(b, child, depth + 1);
+        if (Object* child = il::call(t, "GetChild", {&i}); il::alive(child)) search(b, child, depth + 1, road, ahead);
 }
 
 Body* thing(Object* o, int id) {
@@ -177,7 +178,7 @@ Body* thing(Object* o, int id) {
     b.thing.set(o);
     b.id = id;
     b.built = GetTickCount();
-    if (Object* root = transformOf(o)) search(b, root, 0);
+    if (Object* root = transformOf(o)) search(b, root, 0, il::isA(o, il::cls("ScheduleOne.Vehicles", "LandVehicle")), turned(poseOf(root).turn, {0, 0, 1}));
     b.failed = b.sites.empty();
     all.push_back(std::move(made));
     return &b;
@@ -218,15 +219,16 @@ static void hide(Body& b, bool off) {
     for (auto& p : b.parts) swapSlot(p, off ? ghost() : p.material.object);
 }
 
-bool fill(Object* mesh, const Sheet& s, bool shape) {
+Object* pointsOf(const std::vector<Vec3>& points) { return arrayOf(engineClass("Vector3"), points.size(), points.data(), points.size() * 12); }
+
+bool fill(Object* mesh, const Sheet& s) {
     bool ok = false;
     size_t n = s.points.size();
-    Object* points = arrayOf(engineClass("Vector3"), n, s.points.data(), n * 12);
-    Object* normals = arrayOf(engineClass("Vector3"), n, s.normals.data(), n * 12);
+    Object *points = pointsOf(s.points), *normals = pointsOf(s.normals);
     if (!points || !normals) return false;
     il::call(mesh, "set_vertices", {points}, nullptr, &ok);
     il::call(mesh, "set_normals", {normals});
-    if (!shape || !ok) return ok;
+    if (!ok) return false;
     if (Object* uv = arrayOf(engineClass("Vector2"), n, s.uv.data(), n * 8)) il::call(mesh, "set_uv", {uv});
     int parts = (int)s.faces.size();
     il::call(mesh, "set_subMeshCount", {&parts});
@@ -246,7 +248,7 @@ Object* meshOf(const Sheet& sheet) {
     Object* mesh = il::create(engineClass("Mesh"));
     bool ok = false;
     il::call(mesh, ".ctor", {}, nullptr, &ok);
-    if (!ok || !fill(mesh, sheet, true)) return nullptr;
+    if (!ok || !fill(mesh, sheet)) return nullptr;
     il::call(mesh, "set_name", {il::str("leet glass")});
     return mesh;
 }
@@ -284,7 +286,10 @@ static void seeThrough(Object* m, float from, float to) {
 }
 
 struct Paint { float r, g, b, a, smooth; };
-static const Paint paints[LookCount] = {{0.62f, 0.74f, 0.72f, 0.3f, 0.95f}, {0.13f, 0.155f, 0.16f, 0.82f, 0.93f}, {0.012f, 0.012f, 0.014f, 1, 0.02f}, {0.9f, 0.95f, 0.96f, 0.62f, 0.3f}};
+static const Paint paints[LookCount] = {
+    {0.7f, 0.84f, 0.8f, 0.14f, 0.97f}, {0.12f, 0.15f, 0.155f, 0.78f, 0.95f}, {0.012f, 0.012f, 0.014f, 1, 0.02f}, {0.9f, 0.96f, 0.96f, 0.68f, 0.85f},
+    {0.46f, 0.74f, 0.66f, 0.62f, 0.93f}, {0.93f, 0.96f, 0.96f, 0.85f, 0.25f}, {0.88f, 0.9f, 0.9f, 0.2f, 0},
+};
 
 Object* ownCopy(int which) {
     Object* m = freshMaterial();
@@ -397,6 +402,7 @@ static void dress(Body& b, int owner) {
 }
 
 void redraw(Body& b) {
+    b.stale = false;
     bool broken = false;
     for (auto& s : b.sites) broken |= s.state == Broken;
     if (!look(Clear)) return;
@@ -406,7 +412,8 @@ void redraw(Body& b) {
 }
 
 void mend(Body& b) {
-    for (auto& s : b.sites) s.state = Whole, s.strain = 0, s.guessed = 0;
+    b.stale = false;
+    for (auto& s : b.sites) s.state = Whole, s.strain = 0, s.guessed = 0, s.holes.clear();
     clearOverlays(b);
     hide(b, false);
 }

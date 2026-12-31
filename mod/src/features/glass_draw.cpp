@@ -13,22 +13,46 @@ void Sheet::triangle(int part, Vec3 a, Vec3 b, Vec3 c, Vec3 n) {
     faces[part].insert(faces[part].end(), {at, at + 1, at + 2});
 }
 
-void Sheet::plate(int part, const std::vector<Vec3>& front, const std::vector<int>& tris, Vec3 n, float thick) {
-    if ((int)faces.size() <= part) faces.resize(part + 1);
-    auto& f = faces[part];
-    Vec3 back = n * -thick;
-    int at = (int)points.size(), count = (int)front.size();
-    for (int side = 0; side < 2; side++)
-        for (Vec3 p : front) points.push_back(side ? p + back : p), normals.push_back(side ? n * -1 : n), uv.push_back({});
-    for (size_t i = 0; i + 2 < tris.size(); i += 3) {
-        f.insert(f.end(), {at + tris[i], at + tris[i + 1], at + tris[i + 2]});
-        f.insert(f.end(), {at + count + tris[i], at + count + tris[i + 2], at + count + tris[i + 1]});
+void Sheet::plate(int part, int edge, const std::vector<Vec3>& front, Vec3 n, float thick) {
+    if ((int)faces.size() <= std::max(part, edge)) faces.resize(std::max(part, edge) + 1);
+    auto &flat = faces[part], &rim = faces[edge];
+    int count = (int)front.size(), at = (int)points.size();
+    float around = 0, whole = 0;
+    for (int i = 0; i < count; i++) {
+        around += length(front[(i + 1) % count] - front[i]);
+        if (i > 1) whole += length(cross(front[i - 1] - front[0], front[i] - front[0])) / 2;
+    }
+    float bevel = std::min(thick * 0.6f, 0.7f * whole / std::max(around, 1e-6f));
+    auto add = [&](Vec3 p, Vec3 way) { points.push_back(p), normals.push_back(way), uv.push_back({}); };
+    auto inwardAt = [&](int i, float& wide) {
+        Vec3 a = unit(front[(i + count - 1) % count] - front[i]), b = unit(front[(i + 1) % count] - front[i]);
+        Vec3 in = a + b;
+        float half = length(in) / 2;
+        if (half < 0.02f) in = cross(n, b), half = 0;
+        wide = std::min(1 / std::max(std::sqrt(std::max(0.f, 1 - half * half)), 0.25f), 4.f);
+        return unit(in);
+    };
+    for (int ring = 0; ring < 6; ring++)
+        for (int i = 0; i < count; i++) {
+            float wide = 1;
+            Vec3 in = inwardAt(i, wide), inner = front[i] + in * (bevel * wide), middle = front[i] - n * (thick / 2);
+            if (ring == 0) add(inner, n);
+            if (ring == 1) add(inner, unit(n - in));
+            if (ring == 2) add(middle, unit(n * 0.35f - in));
+            if (ring == 3) add(middle, unit(n * -0.35f - in));
+            if (ring == 4) add(inner - n * thick, unit(n * -1 - in));
+            if (ring == 5) add(inner - n * thick, n * -1);
+        }
+    for (int i = 1; i + 1 < count; i++) {
+        flat.insert(flat.end(), {at, at + i, at + i + 1});
+        flat.insert(flat.end(), {at + 5 * count, at + 5 * count + i + 1, at + 5 * count + i});
     }
     for (int i = 0; i < count; i++) {
-        Vec3 a = front[i], b = front[(i + 1) % count], out = unit(cross(b - a, n));
-        int k = (int)points.size();
-        for (Vec3 p : {a, b, b + back, a + back}) points.push_back(p), normals.push_back(out), uv.push_back({});
-        f.insert(f.end(), {k, k + 2, k + 1, k, k + 3, k + 2});
+        int k = (i + 1) % count;
+        for (int ring : {1, 3}) {
+            int a = at + ring * count + i, b = at + ring * count + k, c = a + count, d = b + count;
+            rim.insert(rim.end(), {a, c, b, b, c, d});
+        }
     }
 }
 
@@ -74,33 +98,79 @@ static void face(Sheet& sheet, int part, const Flat& f, const Pose& pose, bool b
     }
 }
 
-static void lines(Sheet& sheet, int part, const Flat& f, const Pose& pose, const Site& s, uint32_t seed, bool back) {
-    float out = back ? -f.depth - 0.003f : 0.003f;
-    Vec3 n = unturned(pose.turn, f.n) * (back ? -1.f : 1.f);
-    auto flat = [&](cut::P a, cut::P b, cut::P c) {
-        Vec3 x = pose.in(f.at(a, out)), y = pose.in(f.at(b, out)), z = pose.in(f.at(c, out));
-        if (back) sheet.triangle(part, x, z, y, n);
-        else sheet.triangle(part, x, y, z, n);
-    };
-    float size = std::sqrt(std::max(cut::area(f.rim), 0.01f));
-    for (auto& l : cut::cracks(f.rim, s.hit, seed, std::clamp(size * 0.42f, 0.12f, 0.75f))) {
+struct Pencil {
+    Sheet& sheet;
+    const Flat& f;
+    const Pose& pose;
+    bool back;
+    float out;
+    Vec3 n;
+    Pencil(Sheet& s, const Flat& flat, const Pose& p, bool behind) : sheet(s), f(flat), pose(p), back(behind), out(behind ? -flat.depth - 0.003f : 0.003f), n(unturned(p.turn, flat.n) * (behind ? -1.f : 1.f)) {}
+    void tri(int part, cut::P a, cut::P b, cut::P c, Vec3 lit, float lift = 0) {
+        float high = out + (back ? -lift : lift);
+        Vec3 x = pose.in(f.at(a, high)), y = pose.in(f.at(b, high)), z = pose.in(f.at(c, high));
+        if (back) sheet.triangle(part, x, z, y, lit);
+        else sheet.triangle(part, x, y, z, lit);
+    }
+    void line(int part, const cut::Line& l, cut::Dice& dice) {
         cut::P d = l.b - l.a;
         float whole = cut::length(d);
-        if (whole < 1e-4f) continue;
+        if (whole < 1e-4f) return;
         cut::P side{-d.y / whole, d.x / whole};
-        cut::P a = l.a + side * (l.wa / 2), b = l.a - side * (l.wa / 2), c = l.b - side * (l.wb / 2), e = l.b + side * (l.wb / 2);
-        flat(b, c, a), flat(a, c, e);
+        Vec3 lean = unturned(pose.turn, f.u * side.x + f.v * side.y), lit = unit(n + lean * dice.range(-1.1f, 1.1f));
+        int steps = f.tris.empty() ? 1 : std::clamp((int)std::ceil(whole / 0.1f), 1, 8);
+        for (int i = 0; i < steps; i++) {
+            float from = float(i) / steps, to = float(i + 1) / steps;
+            cut::P p = cut::mix(l.a, l.b, from), q = cut::mix(l.a, l.b, to);
+            cut::P w = side * ((l.wa + (l.wb - l.wa) * from) / 2), v = side * ((l.wa + (l.wb - l.wa) * to) / 2);
+            tri(part, p - w, q - v, p + w, lit), tri(part, p + w, q - v, q + v, lit);
+        }
     }
-    cut::Shape spot = cut::bruise(cut::settle(f.rim, s.hit), seed, std::min(0.016f, size * 0.08f));
-    for (size_t i = 1; i + 1 < spot.size(); i++) flat(spot[0], spot[i], spot[i + 1]);
+    void disc(int part, cut::P at, const cut::Shape& rim, float inner, float lift) {
+        for (size_t i = 0; i < rim.size(); i++) {
+            cut::P a = rim[i], b = rim[(i + 1) % rim.size()];
+            if (inner <= 0) {
+                tri(part, at, a, b, n, lift);
+                continue;
+            }
+            cut::P c = at + (a - at) * (inner / std::max(cut::length(a - at), 1e-4f)), d = at + (b - at) * (inner / std::max(cut::length(b - at), 1e-4f));
+            tri(part, c, a, b, n, lift), tri(part, c, b, d, n, lift);
+        }
+    }
+};
+
+static void damage(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool back) {
+    const Flat& f = s.flat;
+    Pencil pencil(sheet, f, pose, back);
+    float size = std::sqrt(std::max(cut::area(f.rim), 0.01f));
+    bool open = s.pane->flags & Open;
+    std::vector<cut::Line> all;
+    cut::Dice dice(seed);
+    for (size_t i = 0; i < s.holes.size(); i++) {
+        const Hole& h = s.holes[i];
+        uint32_t own = seed + 977 * (uint32_t)i;
+        cut::P at = cut::settle(f.rim, h.at);
+        bool shot = h.shot && s.make != cut::Make::Laminated;
+        float reach = std::clamp(size * (0.34f + 0.07f * i), 0.09f, 0.95f);
+        auto lines = cut::cracks(f.rim, at, own, reach, shot, all);
+        for (auto& l : lines) pencil.line(1 + Scratch, l, dice);
+        all.insert(all.end(), lines.begin(), lines.end());
+        float hole = h.shot ? std::min(0.0085f, size * 0.05f) : 0, crushed = std::min(h.shot ? 0.03f : 0.042f, size * 0.12f);
+        pencil.disc(1 + Frost, at, cut::bruise(at, own, crushed), hole, 0.0006f);
+        if (!h.shot) continue;
+        cut::Shape ring;
+        for (int k = 0; k < 10; k++) ring.push_back(at + cut::P{std::cos(k * 0.6283f), std::sin(k * 0.6283f)} * hole);
+        if (open) pencil.disc(1 + Edge, at, ring, hole * 0.7f, 0.0012f);
+        else pencil.disc(1 + Hollow, at, ring, 0, 0.0012f);
+    }
 }
 
 static void teethOf(Sheet& sheet, int part, const Flat& f, const Pose& pose, const Site& s, uint32_t seed) {
     Vec3 n = unturned(pose.turn, f.n);
-    for (auto& tooth : cut::teeth(f.rim, s.hit, seed)) {
+    for (auto& tooth : cut::teeth(f.rim, s.hit, seed, s.make)) {
         std::vector<Vec3> front;
-        for (cut::P p : tooth) front.push_back(pose.in(f.at(p, 0.006f)));
-        sheet.plate(part, front, cut::triangulate(tooth), n, 0.005f);
+        for (cut::P p : tooth) front.push_back(pose.in(f.at(p, 0.007f)));
+        sheet.plate(part, 1 + Edge, front, n, 0.006f);
     }
 }
 
@@ -111,8 +181,8 @@ void drawSite(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool
         if (both) face(sheet, 0, s.flat, pose, true);
     }
     if (s.state == Cracked) {
-        lines(sheet, 1 + Scratch, s.flat, pose, s, seed, false);
-        if (both || open) lines(sheet, 1 + Scratch, s.flat, pose, s, seed, true);
+        damage(sheet, s, pose, seed, false);
+        if (both || open) damage(sheet, s, pose, seed, true);
     }
     if (s.state != Broken) return;
     teethOf(sheet, 1 + (open ? Clear : Tinted), s.flat, pose, s, seed);

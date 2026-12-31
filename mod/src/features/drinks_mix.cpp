@@ -1,6 +1,7 @@
 #include "drinks.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace drinks {
 const Bottle* bottleOf(const std::string& id) {
@@ -162,6 +163,19 @@ void stepBlend(Blend& b, Method method, float pace, float dt) {
 
 float evenness(const Blend& b) { return b.progress > 0 ? std::clamp(b.good / b.progress, 0.f, 1.f) * std::min(1.f, b.progress / 0.95f) : 0; }
 
+float strengthOf(const Bottle& b) { return b.abv * (b.part == Beer ? 0.15f / 4.8f : b.part == Wine ? 0.3f / 12.5f : 0.85f / 40); }
+
+float abvOf(const std::string& id, int value) {
+    if (const Bottle* b = bottleOf(id)) return b->abv;
+    return cocktailOf(id) ? (float)unpackValue(value).proof : 0;
+}
+
+static std::string percent(float abv) {
+    char text[24];
+    snprintf(text, sizeof text, abv == std::floor(abv) ? "%.0f%% ABV" : "%.1f%% ABV", abv);
+    return text;
+}
+
 substances::Dose doseOf(const std::string& id, int value) {
     using namespace substances;
     Dose d;
@@ -169,7 +183,7 @@ substances::Dose doseOf(const std::string& id, int value) {
     if (const Bottle* b = bottleOf(id)) {
         d.kind = b->part == Beer ? Kind::Beer : b->part == Wine ? Kind::Wine : Kind::Spirit;
         d.way = d.kind == Kind::Spirit ? Way::Shot : Way::Drink;
-        d.strength = b->part == Beer ? 0.15f : b->part == Wine ? 0.3f : 0.85f * partInfo[b->part].proof;
+        d.strength = strengthOf(*b);
     } else if (const Recipe* r = cocktailOf(id)) {
         d.kind = Kind::Cocktail;
         d.way = r->glass == Shot ? Way::Shot : Way::Drink;
@@ -181,11 +195,11 @@ substances::Dose doseOf(const std::string& id, int value) {
 std::string detail(const std::string& id, int value) {
     if (const Bottle* b = bottleOf(id)) {
         const char* unit = b->part == Lime ? "squeezes" : b->part == Ice ? "scoops" : b->part == Beer ? "swallows" : "measures";
-        return std::to_string(value) + " of " + std::to_string(b->servings) + " " + unit + " left";
+        return (b->abv > 0 ? percent(b->abv) + ", " : "") + std::to_string(value) + " of " + std::to_string(b->servings) + " " + unit + " left";
     }
     const Recipe* r = cocktailOf(id);
     if (!r) return "";
     Served s = unpackValue(value);
-    return std::string(qualityName(s.quality)) + ", " + std::to_string(s.proof) + "% alcohol";
+    return std::string(qualityName(s.quality)) + ", " + percent((float)s.proof);
 }
 }

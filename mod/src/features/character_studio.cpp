@@ -1,6 +1,7 @@
 #include "character_library.hpp"
 #include "game.hpp"
 #include "il2cpp.hpp"
+#include "outfits.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -9,7 +10,7 @@ struct Studio {
     il::Held creator, container, screen, avatar, state;
     Vec3 middle, toCamera;
     float zoom = 0, sinceApply = 9, wide = 0;
-    int applied = -1;
+    int applied = -1, outfit = -1;
     bool dressed = false, active = false;
 };
 static Studio studio;
@@ -75,21 +76,29 @@ bool studioOpen(Object* player, Object* camera) {
     return true;
 }
 
+static bool clothingFrom(Object* item, Packed& out) {
+    Object* boxed = il::call(item, "GetSerializedAvatarObject");
+    if (boxed) out = *(Packed*)il::unbox(boxed);
+    return out.id != nullptr;
+}
+
 static Object* outfitOf(Object* player) {
-    Object* appearance = il::call(il::get<Object*>(player, "Avatar", nullptr), "get_Appearance");
-    auto worn = il::list(appearance ? il::get<Object*>(appearance, "_wornObjects", nullptr) : nullptr);
+    std::vector<Object*> worn;
+    bool trying = outfits::trial(worn);
+    Object* appearance = trying ? nullptr : il::call(il::get<Object*>(player, "Avatar", nullptr), "get_Appearance");
+    if (appearance) worn = il::list(il::get<Object*>(appearance, "_wornObjects", nullptr));
     Object* outfit = il::callStatic(il::cls("UnityEngine", "ScriptableObject"), "CreateInstance", {il::typeOf(il::cls("ScheduleOne.Core.Avatar", "Outfit"))}, "Type");
     Object* all = il::newArray(il::cls("ScheduleOne.Core.Avatar", "SerializedAvatarObject"), worn.size());
     if (!outfit || !all) return nullptr;
     il::setRef(outfit, "AvatarObjects", all);
     int count = 0;
     for (Object* o : worn)
-        if (Packed p; packedFrom(o, p)) ((Packed*)((char*)all + 0x20))[count++] = p;
+        if (Packed p; trying ? clothingFrom(o, p) : packedFrom(o, p)) ((Packed*)((char*)all + 0x20))[count++] = p;
     return count == (int)worn.size() ? outfit : nullptr;
 }
 
 static void dress(Object* player, Object* appearance, bool clothes) {
-    studio.dressed = clothes;
+    studio.dressed = clothes, studio.outfit = outfits::trialRevision();
     if (!clothes) return void(il::call(appearance, "RemoveOutfit"));
     il::Held outfit;
     outfit.set(outfitOf(player));
@@ -116,7 +125,7 @@ void studioTick(Object* player, Object* camera, const Look& look, int revision, 
         if (naked) il::call(appearance, "ApplyNakedAppearance", {naked}, nullptr, &ok);
         if (first) logf("character: preview %s", ok ? "ok" : "failed");
     }
-    if (first || studio.dressed != view.clothes) dress(player, appearance, view.clothes);
+    if (first || studio.dressed != view.clothes || studio.outfit != outfits::trialRevision()) dress(player, appearance, view.clothes);
     applyBody(studio.avatar.object, look.extras);
 }
 

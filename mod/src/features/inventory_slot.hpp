@@ -15,7 +15,9 @@ float putCash(GameSlot& slot, float amount);
 Object* definitionOf(Object* item);
 Object* definitionById(const std::string& id);
 void forgetDefinitions();
-bool backpack(std::vector<Object*>& slots);
+bool backpack(std::vector<Object*>& slots, bool usable = false);
+std::string whyNotNow();
+void carriedChanged();
 Cell cellOf(Object* item);
 std::string itemText(Object* item);
 Object* itemFrom(const std::string& text);
@@ -23,6 +25,9 @@ std::string iconOf(Object* item, Object* definition);
 
 struct GameSlot : Slot {
     il::Held slot;
+    bool echoes = false, settling = false;
+    void expectEcho();
+    void touched();
     explicit GameSlot(Object* object = nullptr) { slot.set(object); }
     GameSlot(const GameSlot&) = delete;
     ~GameSlot() override { slot.set(nullptr); }

@@ -1,21 +1,38 @@
 #include "use_models.hpp"
+#include "use_treat.hpp"
+#include "goods.hpp"
 
 namespace use {
 using substances::Kind;
 
 const char* fileOf(Model model) {
-    static const char* const files[ModelCount] = {"joint", "ember", "lighter", "flame", "mirror", "powder", "straw", "blotter", "pill", "mushroom", "gummy", "brownie", "bottle", "bottlecap", "can", "cantab", "tumbler", "wineglass", "shotglass", "liquor", "pen", "vaporiser", "glasspipe", "fog", "led"};
+    if (const char* file = treat::file(model)) return file;
+    static const char* const files[ModelCount] = {"joint", "ember", "lighter", "flame", "mirror", "powder", "straw", "blotter", "pill", "mushroom", "gummy", "brownie", "bottle", "bottlecap", "can", "cantab", "tumbler", "wineglass", "shotglass", "liquor", "pen", "vaporiser", "glasspipe", "fog", "led", "roll", "wrap", "strip", "slats", "straps", "pillbottle", "kitbox", "heap", "bag", "grains", "card", "powder"};
     return files[model];
 }
 
+std::string meshOf(Model model, const Look& look) { return model == Mirror ? goods::trayNamed(look.tray).mesh : std::string("use/") + fileOf(model) + ".mesh"; }
+
+static std::vector<Finish> trayFinish(const std::string& name) {
+    std::vector<Finish> out;
+    for (auto& c : goods::trayNamed(name).coats) out.push_back({{c.r, c.g, c.b}, c.metal, c.gloss, 1, 0, c.image});
+    return out;
+}
+
 std::vector<Finish> finishOf(Model model, const Look& look) {
+    if (auto own = treat::finish(model); !own.empty()) return own;
     static const Finish glass{{0.82f, 0.88f, 0.9f}, 0, 0.95f, 0.16f, 0}, steel{{0.72f, 0.73f, 0.75f}, 1, 0.7f, 1, 0}, cream{{0.88f, 0.84f, 0.74f}, 0, 0.25f, 1, 0};
     switch (model) {
     case Joint: return {{{0.9f, 0.87f, 0.8f}, 0, 0.12f}, {{0.78f, 0.62f, 0.4f}, 0, 0.1f}, {{0.35f, 0.26f, 0.17f}, 0, 0.1f}, {{0.24f, 0.23f, 0.22f}, 0, 0.05f}};
     case Ember: return {{{1, 0.36f, 0.06f}, 0, 0.1f, 1, 1}};
     case Lighter: return {{{0.62f, 0.07f, 0.06f}, 0, 0.75f}, steel, {{0.2f, 0.2f, 0.21f}, 0.8f, 0.35f}, {{0.08f, 0.08f, 0.09f}, 0, 0.4f}};
     case Flame: return {{{1, 0.62f, 0.16f}, 0, 0, 0.75f, 1}, {{1, 0.93f, 0.66f}, 0, 0, 1, 1}};
-    case Mirror: return {{{0.74f, 0.79f, 0.82f}, 1, 0.92f}, {{0.1f, 0.1f, 0.11f}, 0, 0.5f}};
+    case Mirror: return trayFinish(look.tray);
+    case Bag: return {{{0.86f, 0.89f, 0.9f}, 0, 0.8f, 0.3f}, {{0.16f, 0.36f, 0.62f}, 0, 0.5f}, {look.tint, 0, 0.08f}};
+    case Card: return {{{0.07f, 0.13f, 0.24f}, 0, 0.62f}, {{0.86f, 0.68f, 0.32f}, 1, 0.7f}, {{0.72f, 0.74f, 0.77f}, 0.6f, 0.6f}, {{0.03f, 0.03f, 0.03f}, 0, 0.35f}};
+    case Heap:
+    case Grains:
+    case SecondLine:
     case Powder: return {{look.tint, 0, 0.08f}};
     case Straw: return {{{0.74f, 0.79f, 0.66f}, 0, 0.12f}, {{0.62f, 0.67f, 0.54f}, 0, 0.1f}, {{0.3f, 0.45f, 0.3f}, 0, 0.1f}};
     case Blotter: return {{{0.93f, 0.9f, 0.82f}, 0, 0.08f}, {{0.56f, 0.2f, 0.52f}, 0, 0.08f}};

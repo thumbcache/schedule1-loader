@@ -32,6 +32,8 @@ fs::path findGame();
 bool isGame(const fs::path& folder);
 bool chooseGame(const fs::path& exe);
 bool gameRunning();
+void rememberSelf();
+bool waitForGame(const Progress& say);
 Manifest latest();
 Manifest installed(const fs::path& game);
 bool foreignLoader(const fs::path& game);

@@ -1,5 +1,6 @@
+#include "attach.hpp"
 #include "game.hpp"
-#include "gunpose_math.hpp"
+#include "gunpose.hpp"
 #include "il2cpp.hpp"
 #include "models.hpp"
 #include "weapons.hpp"
@@ -27,7 +28,7 @@ const std::vector<Spec>& specs() {
          {5, 1.35f, 125, 300, 2, 0.4f, 20, 150, 2.9f, 1, true, 0.027f, 0.5915f, {false, 3.4f, 0.5f, 0.5f, 0.09f, 6, 0.55f, 1.5f, 2.4f, 0.0299f}}, {}, "sniper",
          {{true, {0, 0.0412f, -0.13f}}, {true, {0, 0.027f, 0.5915f}}, {true, {0, -0.012f, 0.12f}}, {}, {}}},
         {"leet_double", "Sawn-off Shotgun", "Two barrels, two shells, very short range. Uses shotgun shells.", "pumpshotgun", "guns/double", LongGun, 3500,
-         {{"body", "shotty"}, {"stock", "shotty"}, {"sight", "shotty"}},
+         {{"body", "shotty"}, {"barrel", "shotty"}, {"stock", "shotty"}, {"sight", "shotty"}},
          {2, 0.28f, 24, 170, 1.3f, 19, 25, 18, 0, 9, false, 0.041f, 0.217f, {false, 4.2f, 0.9f, 0.6f, 0.1f, 8, 0.7f, 1.1f, 1}}, {}, "shell",
          {{true, {0, 0.053f, -0.09f}}, {}, {}, {}, {true, {0, 0.027f, -0.2065f}}}},
         {"leet_compact", "Compact Pistol", "Light and quick to fire, with 12 rounds and little recoil. Weak past close range. Uses M1911 magazines.", "m1911", "guns/compact", Pistol, 3200,
@@ -101,6 +102,7 @@ static std::map<void*, std::string> abouts;
 void setAbout(Object* def, const std::string& about) { def ? void(abouts[il::nativePtr(def)] = about) : abouts.clear(); }
 
 const char* donorOf(const std::string& id) {
+    if (const char* bare = attach::donorFor(id)) return bare;
     if (const Spec* s = specOf(id)) return s->donor;
     auto it = customs.find(id);
     return it == customs.end() ? nullptr : it->second.donor.c_str();
@@ -243,7 +245,7 @@ void registerItems() {
     if (added) logf("weapons: registered %d of %d items", added, (int)specs().size());
 }
 
-static std::vector<Object*> partsOf(Object* component, const char* type) {
+std::vector<Object*> partsOf(Object* component, const char* type) {
     bool yes = true, no = false;
     Object* object = objectOf(component);
     return object ? il::array(il::call(object, "GetComponentsInternal", {il::typeOf(unity(type)), &yes, &yes, &yes, &no, nullptr})) : std::vector<Object*>{};
@@ -255,7 +257,7 @@ static bool under(Object* transform, const std::string& name) {
     return false;
 }
 
-static Object* nodeOf(Object* component, const std::string& name) {
+Object* nodeOf(Object* component, const std::string& name) {
     Object* best = nullptr;
     for (Object* t : partsOf(component, "Transform")) {
         if (nameOf(t) != name) continue;
@@ -265,7 +267,7 @@ static Object* nodeOf(Object* component, const std::string& name) {
     return best;
 }
 
-static Object* donorMaterial(Object* component) {
+Object* donorMaterial(Object* component) {
     for (Object* r : partsOf(component, "MeshRenderer")) {
         if (under(transformOf(r), "Muzzle Flash")) continue;
         Object* m = il::call(r, "get_sharedMaterial");
@@ -316,16 +318,20 @@ static bool dress(const Spec& s, Object* component, bool held) {
     return true;
 }
 
+bool shape(const std::string& id) {
+    const Spec* s = specOf(id);
+    auto it = made.find(id);
+    if (!s || it == made.end() || it->second.shaped) return false;
+    it->second.shaped = true;
+    bool held = it->second.equippable && dress(*s, it->second.equippable, true);
+    bool stored = it->second.stored && dress(*s, it->second.stored, false);
+    logf("weapons: model of %s, held %s, stored %s", s->id, held ? "ok" : "failed", stored ? "ok" : "failed");
+    return true;
+}
+
 void buildNext() {
-    for (auto& s : specs()) {
-        auto it = made.find(s.id);
-        if (it == made.end() || it->second.shaped) continue;
-        it->second.shaped = true;
-        bool held = it->second.equippable && dress(s, it->second.equippable, true);
-        bool stored = it->second.stored && dress(s, it->second.stored, false);
-        logf("weapons: model of %s, held %s, stored %s", s.id, held ? "ok" : "failed", stored ? "ok" : "failed");
-        return;
-    }
+    for (auto& s : specs())
+        if (shape(s.id)) return;
 }
 
 using TextFn = Object* (*)(Object*, Method*);
@@ -364,7 +370,7 @@ struct Holding {
     void* native = nullptr;
     const Spec* spec = nullptr;
     il::Held bolt, magazine, lever;
-    const gunpose::Hold* hold = nullptr;
+    gunpose::Hold hold;
     float reload = -1, since = 9, last = 9;
     bool inserted = false;
 };
@@ -397,11 +403,9 @@ static void swing(const il::Held& part, float angle) {
 static void take(Object* gun) {
     forgetGun();
     now.native = il::nativePtr(gun);
-    now.spec = specOf(idOf(il::get<Object*>(gun, "itemInstance", nullptr)));
-    if (!now.spec || !now.spec->ranged()) return;
-    now.hold = gunpose::holdOf(now.spec->id, now.spec->shape == LongGun);
-    if (now.spec->shape == Pistol && now.hold->magazine) now.magazine.set(nodeOf(gun, "Magazine"));
-    if (now.spec->shape != LongGun) return;
+    now.spec = specOf(attach::gunOf(idOf(il::get<Object*>(gun, "itemInstance", nullptr))));
+    if (!now.spec || now.spec->shape != LongGun) return;
+    now.hold = gunpose::holdFor(now.spec->id, gunpose::ShapeLong, 0, 0);
     now.bolt.set(nodeOf(gun, "leet bolt"));
     now.magazine.set(nodeOf(gun, "leet mag"));
     now.lever.set(nodeOf(gun, "leet lever"));
@@ -418,26 +422,20 @@ static void reloadStep(Object* gun, float dt) {
     now.reload = -1;
 }
 
-static void pistolMagazine(Object* gun, float dt) {
-    bool reloading = il::get<bool>(gun, "<IsReloading>k__BackingField", false);
-    now.reload = reloading ? std::max(now.reload, 0.f) + dt : -1;
-    if (!reloading) return;
-    auto shift = gunpose::magazineShift(*now.hold, gunpose::magazineOut(now.reload, now.spec->gun.reload));
-    place(now.magazine, {0, -0.0688f + shift.y, 0.0848f - shift.z});
-}
-
 void animateGun(Object* gun, float dt) {
     if (!il::alive(gun)) return now.native ? forgetGun() : void();
     if (il::nativePtr(gun) != now.native) take(gun);
-    if (now.spec && now.spec->shape == Pistol && now.magazine.object) return pistolMagazine(gun, dt);
     if (!now.spec || now.spec->shape != LongGun || !(now.spec->gun.boxMagazine || now.bolt.object)) return;
     if (now.spec->gun.boxMagazine) reloadStep(gun, dt);
-    float fired = il::get<float>(gun, "<TimeSinceFire>k__BackingField", 9.f), length = now.spec->gun.reload;
-    float back = gunpose::boltBack(!now.spec->gun.feel.automatic, fired, now.reload, length);
-    place(now.bolt, {back, 0, 0});
-    swing(now.lever, back / 0.075f * -0.85f);
-    auto shift = gunpose::magazineShift(*now.hold, gunpose::magazineOut(now.reload, length));
-    place(now.magazine, {-shift.z, shift.y, 0});
+    if (gunpose::showing()) return;
+    gunpose::Clock clock;
+    clock.length = std::max(now.spec->gun.reload, 0.1f);
+    clock.fired = il::get<float>(gun, "<TimeSinceFire>k__BackingField", 9.f);
+    if (now.reload >= 0) clock.phase = gunpose::Swap, clock.t = std::min(now.reload / clock.length, 1.f);
+    auto parts = gunpose::partsAt(now.hold, clock);
+    place(now.bolt, {parts.bolt, 0, 0});
+    swing(now.lever, parts.lever * gunpose::leverOpen / feel::degrees);
+    place(now.magazine, {-parts.magazine.z, parts.magazine.y, parts.magazine.x});
 }
 
 struct Shop { void* native = nullptr; std::vector<il::Held> listings; };
@@ -448,7 +446,7 @@ void forgetShop() {
     shop = {};
 }
 
-static Object* armsDealer() {
+Object* armsDealer() {
     Object* all = nullptr;
     il::getStatic(il::cls("ScheduleOne.UI.Shop", "ShopInterface"), "AllShops", &all);
     for (Object* s : il::list(all))

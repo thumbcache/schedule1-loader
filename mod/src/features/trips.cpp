@@ -1,4 +1,5 @@
 #include "trips.hpp"
+#include "trips_adding.hpp"
 #include "il2cpp.hpp"
 #include "module.hpp"
 #include "style.hpp"
@@ -18,7 +19,7 @@ static std::atomic<bool> clearWanted{false};
 static bool demo;
 
 static const char* const label = "leettrip";
-static constexpr int priority = 7;
+static constexpr int priority = 7, above = 1000000;
 
 struct Applied {
     float yaw = 0, pitch = 0, volume = 0, beat = 1, speed = 1, push = 0, nextPush = 0, nextStumble = 0;
@@ -43,14 +44,27 @@ static void told(const char* what, bool ok) {
 
 static void smoother(Object* owner, const char* field, float value, bool on) {
     Object* s = il::get<Object*>(owner, field, nullptr);
-    int rank = priority;
+    int rank = above;
     if (!s) return;
     if (on) il::call(s, "AddOverride", {&value, &rank, il::str(label)});
     else il::call(s, "RemoveOverride", {il::str(label)});
 }
 
+static float beneath(Object* owner, const char* field, float fallback) {
+    int best = -1;
+    for (Object* o : il::list(il::get<Object*>(il::get<Object*>(owner, field, nullptr), "overrides", nullptr))) {
+        int rank = il::get<int>(o, "Priority", 0);
+        if (rank > best && il::text(il::get<Object*>(o, "Label", nullptr)) != label) best = rank, fallback = il::get<float>(o, "Value", fallback);
+    }
+    return fallback;
+}
+
 static void heartbeat(Object* camera, float volume, float beat) {
     if (volume < 0.04f) volume = 0;
+    if (Object* sound = volume > 0 ? il::get<Object*>(camera, "HeartbeatSoundController", nullptr) : nullptr; il::alive(sound)) {
+        volume = 1 - (1 - volume) * (1 - std::clamp(beneath(sound, "_volumeController", 0), 0.f, 1.f));
+        beat = std::clamp(beat * beneath(sound, "_pitchController", 1), 0.6f, 1.7f);
+    }
     bool same = volume > 0 ? std::fabs(volume - did.volume) < 0.03f && std::fabs(beat - did.beat) < 0.04f : did.volume <= 0;
     if (same) return;
     Object* sound = il::get<Object*>(camera, "HeartbeatSoundController", nullptr);
@@ -70,7 +84,7 @@ static void distort(bool on) {
 }
 
 static void sound(Object* player, bool muffled) {
-    if (il::get<Object*>(player, "<ConsumedProduct>k__BackingField", nullptr)) {
+    if (adding::muffles(player)) {
         did.muffled = false;
         return;
     }
@@ -143,7 +157,7 @@ static Eye eyeOf(Object* camera) {
 static bool over(Object* player) {
     Object* health = il::get<Object*>(player, "Health", nullptr);
     bool dead = il::alive(health) && !il::get<bool>(health, "<IsAlive>k__BackingField", true);
-    return dead || flag(player, "<IsSleeping>k__BackingField");
+    return dead || flag(player, "<IsSleeping>k__BackingField") || flag(player, "<IsArrested>k__BackingField");
 }
 
 static bool needsEyes(const Frame& f) {
@@ -160,6 +174,7 @@ static void apply(const Frame& f, const Body& b) {
 }
 
 static void enter(const Frame&) {
+    adding::install();
     std::lock_guard g(lock);
     trip.clear();
     did = {};
@@ -168,6 +183,7 @@ static void enter(const Frame&) {
 
 static void leave() {
     hide();
+    adding::leave();
     if (did.muffled) distort(false);
     std::lock_guard g(lock);
     trip.clear();
@@ -180,6 +196,9 @@ static void tick(const Frame& f) {
     Screen screen;
     Body body;
     float clock;
+    if (wipe) adding::sober(f.player);
+    adding::tick(f);
+    wipe |= adding::washed();
     {
         std::lock_guard g(lock);
         if (!trip.sober() && (wipe || over(f.player))) trip.clear();
@@ -206,21 +225,24 @@ static void load() {
         float v = (float)std::atof(line.c_str() + eq + 1);
         if (line.compare(0, eq, "strength") == 0) opt.strength = std::isfinite(v) ? std::clamp(v, 0.f, 100.f) : 100;
         if (line.compare(0, eq, "gentle") == 0) opt.gentle = v != 0;
+        if (line.compare(0, eq, "adds") == 0) opt.adds = v != 0;
     }
 }
 
 static void save() {
     std::ofstream f(file());
-    f << "strength=" << opt.strength.load() << "\ngentle=" << (int)opt.gentle.load() << '\n';
+    f << "strength=" << opt.strength.load() << "\ngentle=" << (int)opt.gentle.load() << "\nadds=" << (int)opt.adds.load() << '\n';
 }
 
 static void settings() {
     using ui::G;
     static bool dirty;
-    bool gentle = opt.gentle;
+    bool gentle = opt.gentle, adds = opt.adds;
     dirty |= ui::gameSlider("Effect strength", opt.strength, 0, 100, "%.0f%%");
     if (ui::gameTick("Reduce flashing and motion", gentle)) opt.gentle = gentle, dirty = true;
-    ui::hintText("0% turns every effect off. Reduced keeps the colors and removes pulses and strong warping.");
+    ui::hintText("0% leaves only what changes your body. Reduced keeps the colors and removes pulses and strong warping.");
+    if (ui::gameTick("Drug effects add up", adds)) opt.adds = adds, dirty = true;
+    ui::hintText("On: a second product keeps the first one going. Off: the newest replaces it, as in the plain game.");
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({p.x + 10 * G, p.y + 4 * G});
     if (ui::gameButton("Sober up now", {150 * G, 28 * G}, 0x707070, 0x4D4D4D, 14)) clearWanted = true;

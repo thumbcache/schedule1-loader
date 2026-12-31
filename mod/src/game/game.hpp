@@ -65,7 +65,12 @@ void load();
 void tick();
 void setVideoOpen(bool open);
 bool videoOpen();
+bool plain();
+bool steer(Vec3* ways, size_t count);
 void usePack(int index);
 extern const std::vector<const char*> packNames;
 Status status();
+void addCash(float amount);
+void addXp(int amount);
+void teleport(Vec3 position);
 }

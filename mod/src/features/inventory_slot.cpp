@@ -1,6 +1,7 @@
 #include "inventory_slot.hpp"
 #include "drinks.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <map>
 
@@ -104,10 +105,21 @@ int GameSlot::limit(const Item& i) const { return std::max(1, il::value(il::call
 
 static bool locked(Object* slot) { return il::get<Object*>(slot, "<ActiveLock>k__BackingField", nullptr) != nullptr; }
 
-bool GameSlot::canGive() const {
-    return slot.object && !locked(slot.object) && !il::get<bool>(slot.object, "<IsRemovalLocked>k__BackingField", true) && !isCash(item());
+static std::map<Object*, std::chrono::steady_clock::time_point>& recent = *new std::map<Object*, std::chrono::steady_clock::time_point>;
+
+void GameSlot::expectEcho() {
+    auto now = std::chrono::steady_clock::now();
+    std::erase_if(recent, [&](auto& r) { return now - r.second > std::chrono::seconds(1); });
+    echoes = true, settling = recent.count(slot.object) > 0;
 }
-bool GameSlot::canTake() const { return slot.object && !locked(slot.object) && !il::get<bool>(slot.object, "<IsAddLocked>k__BackingField", true); }
+void GameSlot::touched() {
+    if (echoes) recent[slot.object] = std::chrono::steady_clock::now();
+}
+
+bool GameSlot::canGive() const {
+    return !settling && slot.object && !locked(slot.object) && !il::get<bool>(slot.object, "<IsRemovalLocked>k__BackingField", true) && !isCash(item());
+}
+bool GameSlot::canTake() const { return !settling && slot.object && !locked(slot.object) && !il::get<bool>(slot.object, "<IsAddLocked>k__BackingField", true); }
 
 bool GameSlot::allows(const Item& i) const {
     Object* o = (Object*)i.get();
@@ -123,14 +135,17 @@ bool GameSlot::stacks(const Item& i) const {
 Item GameSlot::copy(const Item& i, int amount) const { return keep(il::call((Object*)i.get(), "GetCopy", {&amount})); }
 
 void GameSlot::put(const Item& i) {
+    touched();
     bool internal = false;
     il::call(slot.object, "SetStoredItem", {i.get(), &internal});
 }
 void GameSlot::change(int by) {
+    touched();
     bool internal = false;
     if (by) il::call(slot.object, "ChangeQuantity", {&by, &internal});
 }
 void GameSlot::clear() {
+    touched();
     bool internal = false;
     il::call(slot.object, "ClearStoredInstance", {&internal});
 }

@@ -1,8 +1,14 @@
 #include "gunplay.hpp"
 #include "gunpose.hpp"
+#include "attach.hpp"
+#include "ballistics.hpp"
+#include "camera.hpp"
+#include "game.hpp"
 #include "module.hpp"
 #include "il2cpp.hpp"
+#include "weapons.hpp"
 #include <algorithm>
+#include <map>
 #include <vector>
 
 namespace gunplay {
@@ -32,10 +38,14 @@ struct Weapon {
     uint32_t seed = 0;
     V restMove, restTurn, tweak, reticleSize;
     Q rest;
-    float minZoom = 0, maxZoom = 0, reloadStart = 0, animatorSpeed = 1;
+    float minZoom = 0, maxZoom = 0, reloadStart = 0, reloadEach = 0.5f, reloadEnd = 0.3f, animatorSpeed = 1;
     bool magazine = false, faster = false, reticleHidden = false, lined = false;
     feel::Rig rig;
     bool rigKnown = false;
+    float least = 0, most = 0, reach = 0, spread = 0;
+    bool pellets = false;
+    feel::Scatter scatter;
+    feel::Load load;
 };
 static Weapon now;
 
@@ -45,10 +55,11 @@ struct Motion {
     feel::Spring draw{10, 0.8f, {}, {}}, drawTurn{10, 0.78f, {}, {}};
     feel::Recoil recoil;
     V lag, stance, stanceTurn;
-    float ads = 0, stride = 0, pace = 0, run = 0, reload = 0, reloadFor = -1, cocking = 0, wound = 0, inspect = -1, calm = 1;
+    float ads = 0, stride = 0, pace = 0, run = 0, reload = 0, drawn = 0, wound = 0, inspect = -1, calm = 1, looked = -100;
     float sinceFire = 0, sinceShot = 10, fall = 0, load = 0;
-    int shots = 0, ammo = 0;
-    bool grounded = true, pressed = false, key = false, queued = false, reloading = false, loaded = false;
+    gunpose::Clock clock;
+    int shots = 0, ammo = 0, look = 0;
+    bool grounded = true, pressed = false, key = false, queued = false, reloading = false, loaded = false, cut = false, again = false;
 };
 static Motion m;
 
@@ -149,6 +160,67 @@ static void kills() {
     }
 }
 
+using DirectionsFn = Object* (*)(Object*, Method*);
+static std::map<Class*, DirectionsFn> aimed;
+
+static bool strike(V from, V to, V& at) {
+    struct { V point, normal; uint32_t face; float distance; float spare[2]; int32_t collider; int32_t rest[4]; } hit{};
+    static int mask;
+    if (!mask) {
+        Object* fights = il::singleton(il::cls("ScheduleOne.Combat", "CombatManager"));
+        mask = fights ? il::get<int>(fights, "RangedWeaponLayerMask", 0) : 0;
+    }
+    V way = to - from;
+    float length = feel::size(way);
+    if (!mask || length < 0.001f) return false;
+    way = way * (1 / length);
+    if (!il::value(il::callStatic(il::cls("UnityEngine", "Physics"), "Raycast", {&from, &way, &hit, &length, &mask}, "Vector3,Vector3,RaycastHit,Single,Int32"), false)) return false;
+    at = hit.point;
+    return true;
+}
+
+static Object* onDirections(Object* self, Method* method) {
+    auto it = aimed.find(il::classOf(self));
+    if (it == aimed.end()) return nullptr;
+    Object* result = it->second(self, method);
+    if (!result) return result;
+    size_t count = *(size_t*)((char*)result + 0x18);
+    V* ways = (V*)((char*)result + 0x20);
+    if (game::steer((Vec3*)ways, count)) return result;
+    Object* eye = transformOf(cameraHeld.object);
+    if (const camera::Aim& aim = camera::aim(); aim.shoulder && eye) {
+        V ahead = vec(eye, "get_forward"), towards{aim.towards.x, aim.towards.y, aim.towards.z};
+        for (size_t i = 0; i < count; i++) ways[i] = feel::swing(ahead, towards, ways[i]);
+    }
+    if (!opt.on || !opt.drop || !eye || self != now.item.object) return result;
+    V from = vec(eye, "get_position");
+    for (size_t i = 0; i < count; i++) {
+        V way = feel::landing(now.load, from, ways[i], strike) - from;
+        if (float length = feel::size(way); length > 0.3f) ways[i] = way * (1 / length);
+    }
+    return result;
+}
+
+static void guide(Object* gun) {
+    Class* c = il::classOf(gun);
+    if (aimed.count(c)) return;
+    void* original = il::swapVirtual(gun, il::method(c, "GetBulletDirections", 0), (void*)onDirections);
+    aimed[c] = (DirectionsFn)original;
+    if (!original) aimed.erase(c);
+    static int told;
+    if (told < 4) told++, logf("gunplay: bullet hook %s", original ? "ok" : "failed");
+}
+
+static void scatter(const Frame& f, bool grounded, bool crouched, float speed) {
+    Object* gun = now.item.object;
+    if (il::get<float>(gun, "MinSpread", 1) == 0 && il::get<float>(gun, "MaxSpread", 1) == 0) now.spread = 0;
+    else {
+        now.spread = now.scatter.now(m.ads, speed, grounded, crouched);
+        il::write(gun, "MinSpread", now.spread), il::write(gun, "MaxSpread", now.spread);
+    }
+    now.scatter.rest(f.dt);
+}
+
 static Object* viewmodel() { return il::singleton(il::cls("ScheduleOne.PlayerScripts", "ViewmodelAvatar")); }
 
 static void hideReticle(bool hide) {
@@ -191,6 +263,7 @@ static void putBack() {
         il::write(now.item.object, "MaxAimFOVReduction", now.maxZoom);
         il::write(now.item.object, "ReloadStartTime", now.reloadStart);
         if (m.queued) il::write(now.item.object, "shotQueued", false);
+        il::write(now.item.object, "MinSpread", now.least), il::write(now.item.object, "MaxSpread", now.most), il::write(now.item.object, "Range", now.reach);
     }
     gunpose::drop();
     if (now.posed && il::alive(now.item.object))
@@ -223,6 +296,11 @@ static std::string idOf(Object* item) {
     return definition ? il::text(il::call(definition, "get_ID")) : "";
 }
 
+static gunpose::Shape shapeOf(Object* item) {
+    if (il::isA(item, il::cls("ScheduleOne.Equipping", "Equippable_PumpShotgun"))) return gunpose::ShapeLong;
+    return il::isA(item, il::cls("ScheduleOne.Equipping", "Equippable_Revolver")) ? gunpose::ShapeRevolver : gunpose::ShapeHandgun;
+}
+
 static bool take(Object* camera, Object* item, bool gun) {
     Object* avatar = viewmodel();
     Object* t = transformOf(avatar);
@@ -230,8 +308,9 @@ static bool take(Object* camera, Object* item, bool gun) {
     now.item.set(item);
     now.native = il::nativePtr(item);
     now.gun = gun;
-    now.id = idOf(item);
-    now.profile = profileOf(now.id);
+    std::string full = idOf(item);
+    now.id = attach::gunOf(full);
+    now.profile = profileOf(full);
     now.seed = feel::seedOf(now.id);
     now.tweak = tweakOf(now.id);
     now.avatar.set(t);
@@ -249,12 +328,24 @@ static bool take(Object* camera, Object* item, bool gun) {
         il::read(item, "ReloadStartTime", now.reloadStart);
         il::read(item, "<TimeSinceFire>k__BackingField", m.sinceFire);
         now.magazine = il::get<int>(item, "ReloadType", 1) == 0;
+        const weapons::Spec* spec = weapons::specOf(now.id);
+        now.pellets = spec ? std::string(spec->ammo) == "shell" : now.id == "pumpshotgun";
+        il::read(item, "MinSpread", now.least), il::read(item, "MaxSpread", now.most), il::read(item, "Range", now.reach);
+        if (now.most <= 0) now.least = spec ? spec->gun.minSpread : 4, now.most = spec ? spec->gun.maxSpread : 12;
+        now.scatter = feel::Scatter::of(now.least, now.most, now.pellets);
+        now.load = feel::loadOf(now.pellets ? "shell" : spec ? spec->ammo : "pistol");
+        float reach = std::max(now.reach, now.load.range);
+        il::write(item, "Range", reach);
+        logf("gunplay: spread of %s aimed %.2f, hip %.2f", now.id.c_str(), now.scatter.steady, now.scatter.hip);
         Object* eye = transformOf(il::get<Object*>(camera, "Camera", nullptr));
-        bool longGun = il::isA(item, il::cls("ScheduleOne.Equipping", "Equippable_PumpShotgun"));
-        now.lined = eye && gunpose::take(avatar, eye, now.shape.object, now.id, longGun);
+        now.lined = eye && gunpose::take(avatar, eye, now.shape.object, {full, shapeOf(item), now.profile.sightUp});
+        il::read(item, "ReloadIndividalTime", now.reloadEach);
+        il::read(item, "ReloadEndTime", now.reloadEnd);
     }
-    m.draw.x = gun ? V{0.004f, -0.045f, 0} : V{0.002f, -0.03f, -0.005f};
-    m.drawTurn.x = gun ? V{26, -8, 6} : V{14, -6, 4};
+    if (!now.lined) {
+        m.draw.x = {0.002f, -0.03f, -0.005f};
+        m.drawTurn.x = {14, -6, 4};
+    }
     m.pressed = held(Fire);
     logf("gunplay: holding %s, automatic %d", now.id.c_str(), (int)now.profile.automatic);
     return true;
@@ -265,14 +356,15 @@ static float weight() { return std::clamp(now.profile.swaySpread, 0.4f, 2.5f); }
 static void shot(Object* camera, bool crouched, float speed) {
     float power = opt.strength, steady = (1 - 0.2f * m.ads) * (crouched ? 0.8f : 1.f) * (1 + 0.15f * std::min(speed / 4, 1.f));
     float rapid = std::clamp(m.sinceShot / 0.07f, 0.1f, 1.f);
+    now.scatter.shot(now.pellets);
     m.shots = m.sinceShot > 0.4f ? 0 : m.shots + 1;
     m.sinceShot = 0;
-    m.inspect = -1;
+    m.cut = true;
     auto kick = feel::patternAt(now.seed, m.shots, now.profile.climb, now.profile.side);
     float amount = opt.recoil * power * steady * rapid;
     float gap = std::max(il::get<float>(now.item.object, "FireCooldown", 0.3f), 0.05f);
     m.recoil.shot({kick.x * amount, kick.y * amount}, now.profile.recovery, std::min(gap * 1.15f + 0.02f, 0.3f));
-    float hold = (1 - 0.45f * m.ads) * rapid, roll = kick.x > 0 ? -1.f : 1.f;
+    float hold = (1 - 0.45f * m.ads) * rapid * (now.profile.automatic ? 1.f : 1.6f), roll = kick.x > 0 ? -1.f : 1.f;
     impulse({V{kick.x * 0.0006f, 0.0006f, -now.profile.kickBack * 0.06f} * (power * hold), V{-now.profile.kickUp, kick.x * 1.5f, roll * now.profile.kickUp * 0.25f} * (power * hold)});
     if (!probe && amount > 0) probe = 1;
     float intensity = now.profile.shake * opt.shake * power * 0.5f, lasting = 0.12f;
@@ -337,16 +429,16 @@ static void poseMelee(float dt, Pose extra) {
     il::call(now.avatar.object, "set_localRotation", {&placed.rotation});
 }
 
-static void poseGun(Pose extra) {
+static void poseGun(Pose extra, float dt) {
     const gunpose::Hold* hold = gunpose::holding();
     if (!hold) return;
     gunpose::Wish wish;
     wish.ads = m.ads, wish.sprint = m.run, wish.reload = m.reload, wish.extra = extra, wish.tweak = now.tweak * 0.25f;
-    float length = std::max(now.reloadStart, 0.5f);
-    if (hold->magazine) wish.magazine = gunpose::handOnMagazine(m.reloadFor, length), wish.magazineOut = gunpose::magazineOut(m.reloadFor, length);
-    else wish.gameLeft = std::max(m.reload, m.cocking);
-    if (hold->pump) wish.pump = gunpose::boltBack(true, m.sinceShot, -1, 1);
-    gunpose::want(wish);
+    wish.clock = m.clock;
+    wish.clock.t = std::min(m.clock.t, 1.f);
+    wish.clock.fired = m.sinceShot, wish.clock.draw = m.drawn;
+    wish.clock.inspect = m.inspect, wish.clock.look = m.look, wish.clock.calm = feel::smooth(m.calm);
+    gunpose::want(wish, dt);
     now.lined = gunpose::showing();
 }
 
@@ -419,6 +511,11 @@ static bool aiming(bool free) {
     return free && il::get<bool>(gun, "aimStarted", false) && held(AimDown);
 }
 
+static bool moreRounds(Object* gun, int ammo) {
+    Object* magazine = nullptr;
+    return ammo < il::get<int>(gun, "MagazineSize", 0) && !il::get<bool>(gun, "interruptReload", false) && il::value(il::call(gun, "GetMagazine", {&magazine}), true);
+}
+
 static void gunState(const Frame& f, const Body& body, bool free) {
     Object* gun = now.item.object;
     float before = m.sinceFire;
@@ -440,17 +537,18 @@ static void gunState(const Frame& f, const Body& body, bool free) {
     m.reloading = reloading;
     m.ads = feel::toward(m.ads, sights ? 1.f : 0.f, sights ? 13.f : 16.f, f.dt);
     if (m.ads < 0.001f) m.ads = 0;
-    m.reload = feel::toward(m.reload, reloading ? 1.f : 0.f, 9, f.dt);
-    if (reloading) m.reloadFor = std::max(m.reloadFor, 0.f) + f.dt;
-    else m.reloadFor = m.reload < 0.02f ? -1 : m.reloadFor + (m.reloadFor >= 0 ? f.dt : 0);
-    m.cocking = feel::toward(m.cocking, il::get<bool>(gun, "<IsCocking>k__BackingField", false) && now.id == "pumpshotgun" ? 1.f : 0.f, 16, f.dt);
+    if (!reloading) m.clock.empty = !m.loaded;
+    gunpose::Timing timing{now.magazine, il::get<float>(gun, "ReloadStartTime", now.reloadStart), now.reloadEach, now.reloadEnd};
+    gunpose::follow(m.clock, timing, reloading, m.ammo > rounds, f.dt, [&] { return moreRounds(gun, m.ammo); });
+    bool finishing = m.clock.phase == gunpose::Swap && m.clock.t > 0.85f;
+    m.reload = feel::toward(m.reload, reloading && !finishing ? 1.f : 0.f, 9, f.dt);
+    if (!gunpose::leaving()) m.drawn += f.dt * (sights || m.sinceShot < 0.3f ? 3 : 1);
     bool running = body.sprinting && body.speed.z > 1 && !sights && !reloading && m.sinceShot > 0.4f && !il::get<bool>(gun, "aimStarted", false);
     m.run = feel::toward(m.run, running ? 1.f : 0.f, 9 / std::sqrt(weight()), f.dt);
     float extra = sights ? opt.zoom * now.profile.adsZoom : 0, least = opt.zoom > 0 ? now.minZoom : 0, most = opt.zoom > 0 ? now.maxZoom : 0;
     il::write(gun, "MinAimFOVReduction", sights ? least + extra * 0.8f : least * 0.4f);
     il::write(gun, "MaxAimFOVReduction", sights ? most + extra : most * 0.4f);
-    float sure = il::get<float>(gun, "<Accuracy>k__BackingField", 0);
-    if (opt.hip && !sights && sure > 0.35f) il::write(gun, "<Accuracy>k__BackingField", 0.35f);
+    scatter(f, body.grounded, body.crouched, std::sqrt(body.speed.x * body.speed.x + body.speed.z * body.speed.z));
 }
 
 static void meleeState(float dt) {
@@ -466,15 +564,34 @@ static void meleeState(float dt) {
     m.wound = feel::toward(m.wound, wound, 12, dt);
 }
 
+static bool settled(const gunpose::Hold* hold) {
+    if (!hold) return true;
+    return m.drawn >= gunpose::drawTime(*hold) && m.sinceShot > std::max(hold->cycle, 0.4f) && !il::get<bool>(now.item.object, "<IsCocking>k__BackingField", false);
+}
+
+static void startLook(int look) {
+    m.inspect = 0, m.calm = 1, m.look = look;
+    m.cut = m.again = false;
+}
+
 static void inspecting(float dt, bool free, bool busy) {
     int vk = opt.inspect;
-    bool key = free && vk && (GetAsyncKeyState(vk) & 0x8000);
-    if (key && !m.key && !busy && m.inspect < 0) m.inspect = 0;
+    const gunpose::Hold* hold = now.gun ? gunpose::holding() : nullptr;
+    bool key = free && vk && (GetAsyncKeyState(vk) & 0x8000), pressed = key && !m.key && !busy;
     m.key = key;
-    if (m.inspect < 0) return;
-    m.inspect += dt;
-    if (busy) m.calm = feel::toward(m.calm, 0.f, 18, dt);
-    if (m.inspect >= feel::inspectTime || m.calm < 0.01f) m.inspect = -1, m.calm = 1;
+    if (m.inspect < 0) {
+        if (pressed && settled(hold)) startLook(clockNow - m.looked < 6 ? 1 - m.look : 0);
+        return;
+    }
+    if (pressed && !m.cut) m.again = true;
+    if (busy) m.cut = true;
+    if (m.cut) m.again = false;
+    if (m.cut || m.again) m.calm = std::max(m.calm - dt / (m.cut ? 0.17f : 0.3f), 0.f);
+    else m.inspect += dt;
+    if (m.inspect < (hold ? gunpose::lookOf(*hold, m.look).length : feel::inspectTime) && m.calm > 0) return;
+    bool again = m.again;
+    m.inspect = -1, m.looked = clockNow;
+    if (again) startLook(1 - m.look);
 }
 
 static Pose together(float dt, feel::Aim player, const Body& body, bool raised) {
@@ -493,7 +610,8 @@ static Pose together(float dt, feel::Aim player, const Body& body, bool raised) 
     p = p + feel::breathAt(clockNow, heavy * (body.crouched ? 0.6f : 1.f)) * (opt.sway * power * (1 - 0.5f * m.ads));
     float tremble = m.wound > 0.95f ? 0.0002f : 0;
     p = p + Pose{{std::sin(clockNow * 47) * tremble, std::cos(clockNow * 53) * tremble, -0.003f * m.wound}, {-3 * m.wound, -2 * m.wound, 3 * m.wound}} * power;
-    if (m.inspect >= 0) p = p + feel::play(feel::inspectKeys, m.inspect) * m.calm;
+    const gunpose::Hold* hold = now.gun ? gunpose::holding() : nullptr;
+    if (m.inspect >= 0 && !hold) p = p + feel::play(feel::inspectKeys, m.inspect) * feel::smooth(m.calm);
     return p;
 }
 
@@ -505,7 +623,7 @@ static bool playing(const Frame& f, Object* hud) {
     return !il::alive(health) || il::value(il::call(health, "get_IsAlive"), true);
 }
 
-static void crosshair(const Frame& f, const Body& body, bool free, bool busy) {
+static void crosshair(const Frame& f, bool free, bool busy) {
     View v;
     int style = opt.crossStyle;
     Object* hud = il::singleton(il::cls("ScheduleOne.UI", "HUD"));
@@ -519,9 +637,7 @@ static void crosshair(const Frame& f, const Body& body, bool free, bool busy) {
     if (!told && clear) told = true, logf("gunplay: crosshair style %d, game hud %s", style, il::alive(hud) ? "found" : "missing");
     if (v.cross) {
         v.fade = (1 - m.ads * (now.lined ? 1.f : 0.5f)) * (busy ? 0.35f : 1.f);
-        float flat = std::sqrt(body.speed.x * body.speed.x + body.speed.z * body.speed.z);
-        v.move = body.grounded ? std::min(flat / 6, 1.f) : 1.f;
-        v.kick = std::clamp(-m.kickTurn.x.x, 0.f, 12.f);
+        v.spread = now.spread;
     }
     show(v);
     hideReticle(now.gun && style != CrossGame);
@@ -534,21 +650,29 @@ static Object* holding(const Frame& f, bool& gun) {
     return il::alive(item) && il::isA(item, cMelee()) ? item : nullptr;
 }
 
+static void lowering(const Frame& f, Object* item, bool gun, bool free) {
+    Object* next = f.inventory ? il::call(f.inventory, "get_Equippable") : nullptr;
+    bool gunNext = item && gun && gunpose::holding();
+    gunpose::leaveStep(viewmodel(), f.paused ? 0 : f.dt, opt.on && free, gunNext, !gunNext && il::alive(next));
+}
+
 static void tick(const Frame& f) {
     clockNow = f.seconds;
     cameraHeld.set(f.camera);
     if (opt.on) install();
     if (originalImpact) kills();
+    if (f.gun) guide(f.gun);
     bool gun = false;
     Object* item = opt.on ? holding(f, gun) : nullptr;
     if (now.item.object && (item != now.item.object || !il::alive(item) || il::nativePtr(item) != now.native)) drop(&f);
-    if (!item) return;
-    if (!now.item.object && !take(f.camera, item, gun)) return;
-    if (!il::alive(now.avatar.object)) return drop(&f);
-    if (f.paused || f.dt <= 0) return show({});
     bool canLook = il::get<bool>(f.camera, "<CanLook>k__BackingField", false) && !il::get<bool>(f.camera, "<transformOverriden>k__BackingField", false);
     bool typing = il::value(il::callStatic(cInput(), "get_IsTyping"), false);
     bool free = f.focused && !f.covered && canLook && !typing && il::value(il::call(f.camera, "get_ActiveUIElementCount"), 0) == 0;
+    if (item && !now.item.object && !take(f.camera, item, gun)) item = nullptr;
+    if (gunpose::leaving()) lowering(f, item, gun, free);
+    if (!item) return;
+    if (!il::alive(now.avatar.object)) return drop(&f);
+    if (f.paused || f.dt <= 0) return show({});
     Body body = bodyOf(f);
     steps(body, f.dt);
     if (gun) gunState(f, body, free);
@@ -557,12 +681,13 @@ static void tick(const Frame& f) {
     inspecting(f.dt, free, raised || m.reloading || (body.sprinting && body.speed.z > 1));
     auto player = turnView(f.camera, f.dt, canLook);
     Pose extra = together(f.dt, player, body, raised);
-    if (gun) poseGun(extra);
+    if (gun) poseGun(extra, f.dt);
     else poseMelee(f.dt, extra);
-    crosshair(f, body, free, m.reloading || m.inspect >= 0 || (body.sprinting && !raised));
+    crosshair(f, free, m.reloading || m.inspect >= 0 || (body.sprinting && !raised));
 }
 
 static void leave() {
+    gunpose::leaveNow();
     drop(nullptr);
     for (auto& w : watched) w.health.set(nullptr), w = {};
     counted.clear();

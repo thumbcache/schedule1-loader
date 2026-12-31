@@ -12,7 +12,7 @@ namespace glass { struct View; }
 namespace trips {
 struct Options {
     std::atomic<float> strength{100};
-    std::atomic<bool> gentle{false};
+    std::atomic<bool> gentle{false}, adds{true};
 };
 extern Options opt;
 

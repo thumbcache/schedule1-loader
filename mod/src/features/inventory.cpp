@@ -1,3 +1,4 @@
+#include "arrest_core.hpp"
 #include "game.hpp"
 #include "hook.hpp"
 #include "item_drop.hpp"
@@ -114,9 +115,11 @@ static Slots backSlots() {
     return out;
 }
 
-bool backpack(std::vector<Object*>& slots) {
+bool backpack(std::vector<Object*>& slots, bool usable) {
     if (!pack.ready) return false;
-    for (auto& s : pack.slots) slots.push_back(s->slot.object);
+    Slots open = backSlots();
+    for (auto& s : pack.slots)
+        if (!usable || std::find(open.begin(), open.end(), s.get()) != open.end()) slots.push_back(s->slot.object);
     dirty = true;
     return true;
 }
@@ -145,6 +148,9 @@ static Reach reach() {
     if (localInventory.object) collect(r.owned, r.sets.area[Bar], hotbar(localInventory.object));
     if (il::alive(localPlayer.object)) collect(r.owned, r.sets.area[Wear], clothing(localPlayer.object));
     collect(r.owned, r.sets.area[Box], boxSlots());
+    if (!pack.host)
+        for (int area : {Wear, Box})
+            for (Slot* s : r.sets.area[area]) static_cast<GameSlot*>(s)->expectEcho();
     return r;
 }
 
@@ -368,6 +374,13 @@ static std::string unsafe() {
     return "";
 }
 
+std::string whyNotNow() { return unsafe(); }
+
+void carriedChanged() {
+    changed = dirty = true;
+    if (pack.saving && capture(pack.snapshot)) pack.files.write(pack.snapshot, true);
+}
+
 static void publish() {
     static std::vector<MixView> mixes;
     Reach r = reach();
@@ -470,6 +483,11 @@ static std::string moveCash(const Action& action, const Sets& sets) {
     return action.verb == Verb::TakeCash && !moved ? "That cash cannot be taken." : "";
 }
 
+static bool settling(const Sets& sets, const Ref& ref) {
+    if ((ref.area != Wear && ref.area != Box) || ref.index < 0 || ref.index >= (int)sets.area[ref.area].size()) return false;
+    return static_cast<GameSlot*>(sets.area[ref.area][ref.index])->settling;
+}
+
 static void obey() {
     Orders orders = takeOrders();
     if (orders.close) wanted = false;
@@ -485,6 +503,10 @@ static void obey() {
         if (cash || action.verb == Verb::TakeAll)
             if (std::string problem = moveCash(action, r.sets); !problem.empty()) say(problem);
         if (cash) continue;
+        if (settling(r.sets, action.from) || settling(r.sets, action.to)) {
+            say("Wait a moment and try again.");
+            continue;
+        }
         if (std::string problem = perform(action, r.sets, spill); !problem.empty()) say(problem);
     }
     for (auto& [id, count] : orders.crafts) {
@@ -596,11 +618,90 @@ static Object* onAll(Object* self, Method* m) {
     return list;
 }
 
+static void persist() {
+    changed = dirty = true;
+    sinceWrite = sinceNumbered = 1000;
+    if (pack.saving && capture(pack.snapshot)) pack.files.write(pack.snapshot, true);
+}
+
+static std::string itemName(Slot& slot) { return il::text(il::call(static_cast<GameSlot&>(slot).item(), "get_Name")); }
+
+static float takeWallet() {
+    Object* bank = il::singleton(il::cls("ScheduleOne.Money", "MoneyManager"));
+    float cash = bank ? il::value(il::call(bank, "get_cashBalance"), 0.f) : 0;
+    if (cash <= 0) return 0;
+    float change = -cash;
+    bool yes = true;
+    il::call(bank, "ChangeCashBalance", {&change, &yes, &yes});
+    return cash;
+}
+
+static void dressBasics() {
+    Object* wear = il::get<Object*>(localPlayer.object, "Clothing", nullptr);
+    if (!il::alive(wear)) return;
+    for (auto& id : arrest::basics) {
+        Object* def = definitionById(id);
+        int type = def ? il::get<int>(def, "Slot", -1) : -1, one = 1;
+        Object* slot = type >= 0 ? il::call(wear, "GetClothingSlot", {&type}) : nullptr;
+        if (!slot) {
+            logf("arrest: basic clothing %s is missing", id.c_str());
+            continue;
+        }
+        GameSlot worn(slot);
+        if (!worn.item()) worn.put(keep(il::call(def, "GetDefaultInstance", {&one})));
+    }
+}
+
+static void listLosses(Object* screen, const std::vector<std::string>& lines) {
+    Object* prefab = il::get<Object*>(screen, "PenaltyEntryPrefab", nullptr);
+    Object* container = il::get<Object*>(screen, "PenaltyEntryContainer", nullptr);
+    if (!il::alive(prefab) || !il::alive(container)) return;
+    Object *source = il::call(prefab, "get_gameObject"), *parent = il::call(container, "get_transform");
+    Class* label = il::cls("TMPro", "TextMeshProUGUI");
+    bool yes = true;
+    for (auto& line : lines) {
+        Object* copy = il::callStatic(il::cls("UnityEngine", "Object"), "Instantiate", {source, parent}, "Object,Transform");
+        if (!il::alive(copy)) return;
+        il::call(copy, "SetActive", {&yes});
+        Object* text = il::call(copy, "GetComponentInChildren", {il::typeOf(label), &yes}, "Type,Boolean");
+        if (il::alive(text)) il::call(text, "set_text", {il::str(line)});
+    }
+}
+
+static void confiscate(Object* screen) {
+    arrest::Taking taking = arrest::takes(rules::now().arrest);
+    if (!taking.carried) return;
+    if (!pack.ready || !localInventory.object) return logf("arrest: the backpack is not loaded, only the game's search ran");
+    Reach r = reach();
+    std::vector<arrest::Loss> losses;
+    arrest::seize(r.carried(), itemName, {}, losses);
+    if (taking.worn) arrest::seize(r.sets.area[Wear], itemName, arrest::basics, losses);
+    for (auto& text : drops::forfeit())
+        if (Object* item = itemFrom(text)) arrest::add(losses, il::text(il::call(item, "get_Name")), countOf(item));
+    float cash = takeWallet();
+    if (taking.worn) dressBasics();
+    persist();
+    listLosses(screen, arrest::notice(losses, cash, 8));
+    logf("arrest: took %d kinds of item and %.0f cash", (int)losses.size(), cash);
+}
+
+bool saving() { return pack.saving; }
+
+void loseCarried() {
+    if (!pack.ready || !localInventory.object || !localPlayer.object) return;
+    Reach r = reach();
+    int number = 0;
+    arrest::Shed shed = arrest::shed(r.carried(), [&](const Item& i) { return drops::spill((Object*)i.get(), number++); });
+    persist();
+    logf("respawn: %d stacks left where you fell, %d kept", shed.dropped, shed.kept);
+}
+
 static void onTake(Object* self, int level, Method* m) {
     searching++;
     originalTake(self, level, m);
     searching--;
     changed = dirty = true;
+    confiscate(self);
 }
 
 static void onRecord(Object* self, int level, Method* m) {
@@ -611,7 +712,7 @@ static void onRecord(Object* self, int level, Method* m) {
 
 static void onSave(Object* self, Object* path, Method* m) {
     bool free = !il::get<bool>(self, "<IsSaving>k__BackingField", true);
-    if (free) beginSave();
+    if (free) weapons::savesBefore(), beginSave();
     originalSave(self, path, m);
     if (free && pack.saving && !il::get<bool>(self, "<IsSaving>k__BackingField", false)) {
         pack.saving = false;

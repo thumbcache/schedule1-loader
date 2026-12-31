@@ -40,12 +40,17 @@ const Spec* specOf(const std::string& id);
 
 void registerItems();
 void buildNext();
+bool shape(const std::string& id);
+Object* nodeOf(Object* component, const std::string& name);
+Object* donorMaterial(Object* component);
+std::vector<Object*> partsOf(Object* component, const char* type);
 Object* definition(const std::string& id);
 Object* findDefinition(const std::string& id);
 void hookNames();
 void animateGun(Object* gun, float dt);
 void forgetGun();
 void stockShop(bool open);
+Object* armsDealer();
 void forgetShop();
 
 void addCustom(const std::string& id, const std::string& donor, const std::string& name, const std::string& about, Object* definition);
@@ -59,6 +64,7 @@ std::string idOf(Object* instance);
 void savesEnter(bool host);
 void savesTick(bool matched, bool settled);
 void savesLeave();
+void savesBefore();
 bool savesReady();
 int replaceForGood();
 

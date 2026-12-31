@@ -17,12 +17,14 @@ static std::atomic<bool> enabled{true}, dirty{false};
 static std::atomic<int> amount{1};
 
 struct Found { Body* body; int site; float farness; cut::P at; };
+struct Told { State state = Cracked; std::vector<Hole> holes; };
 struct Late { int group; int site; cut::P at; Vec3 push; };
 struct Furniture { il::Held object, transform; Vec3 at; int id; };
 
 static struct {
     bool active = false, host = false, allowed = false, synced = false;
     il::Held camera, player;
+    Pose sight;
     Vec3 eye, look;
     float damage = 0;
     int minutes = 0;
@@ -53,10 +55,10 @@ static void save() {
     f << "enabled=" << (enabled ? 1 : 0) << "\nshards=" << amount << '\n';
 }
 
-static int shardCount(const Flat& flat) {
-    static constexpr int most[] = {16, 38, 80};
+static int shardCount(const Flat& flat, float away) {
+    static constexpr int most[] = {22, 52, 90};
     float size = std::clamp(std::sqrt(cut::area(flat.rim)) / 1.1f, 0.45f, 1.6f);
-    return (int)std::clamp(most[amount] * size, 8.f, 110.f);
+    return (int)std::clamp(most[amount] * size * (1 - 0.6f * std::clamp((away - 10) / 50, 0.f, 1.f)), 8.f, 110.f);
 }
 
 static bool blocked(Vec3 a, Vec3 b) {
@@ -185,21 +187,21 @@ static std::vector<Found> trace(Vec3 start, Vec3 way, float range) {
     return out;
 }
 
-static std::string markOf(const Body& b, int site, char state) {
-    const Site& s = b.sites[site];
+static std::string markOf(const Body& b, int site, const Hole& hole, char state) {
     Mark m;
     m.thing = b.group < 0;
     m.id = m.thing ? b.id : world.base[b.group] + site;
     m.pane = m.thing ? site : 0;
     m.state = state;
-    squeeze(s.flat.rim, s.hit, m.x, m.y);
+    m.x = hole.x, m.y = hole.y;
     return packMark(m);
 }
 
-static void ask(const Body& b, int site, float strength) {
-    int power = std::clamp((int)std::lround(strength * 20), 1, 40);
+static void ask(const Body& b, int site, const Hole& hole, float strength) {
+    int power = std::clamp((int)std::lround(strength * 20), 2, 40);
+    power = hole.shot ? std::min(power | 1, 39) : power & ~1;
     world.turn = world.turn % 4000 + 1;
-    world.asks.push_back(packNumber(world.turn, 2) + markOf(b, site, packNumber(power, 1)[0]));
+    world.asks.push_back(packNumber(world.turn, 2) + markOf(b, site, hole, packNumber(power, 1)[0]));
     while (world.asks.size() > 10) world.asks.pop_front();
 }
 
@@ -223,26 +225,28 @@ static void witnessed() {
 
 static void show(Body& b, int site, Vec3 push, float force) {
     Site& s = b.sites[site];
-    redraw(b);
+    b.stale = true;
     Pose pose = frameOf(b, s.owner);
     Vec3 at = pose.out(s.flat.at(s.hit));
     float away = touching(at);
-    if (away < 70) play(s.state == Broken ? Noise::Shatter : Noise::Crack, at, s.state == Broken ? 1.f : 0.6f);
-    if (s.state == Broken && away < 60) burst(s.flat, pose, s.hit, push, force, seedOf(b, site) + s.since, s.pane->flags & Open, shardCount(s.flat));
+    float size = std::sqrt(std::max(cut::area(s.flat.rim), 0.001f)), hard = std::clamp(force / 4, 0.6f, 1.2f);
+    if (s.state == Broken) {
+        if (away < 90) play(size > 0.75f && s.make != cut::Make::Tempered ? Noise::Big : Noise::Small, at, std::min(1.f, 0.6f + 0.35f * size) * hard, size);
+        if (away < 60) burst(s, pose, {s.hit, push, force, seedOf(b, site), shardCount(s.flat, away), (s.pane->flags & Open) != 0});
+    } else if (away < 70) play(!s.holes.empty() && s.holes.back().shot ? Noise::Hole : Noise::Crack, at, std::min(1.f, 0.45f + 0.2f * s.holes.size()), size);
 }
 
-static bool strike(Body& b, int site, cut::P at, float strength, Vec3 push, float force, bool mine) {
+static bool strike(Body& b, int site, cut::P at, float strength, Vec3 push, float force, bool mine, bool shot = false) {
     Site& s = b.sites[site];
-    bool changed = strain(s, at, strength);
+    bool changed = strain(s, at, strength, shot);
     if (!world.host) {
         s.guessed = GetTickCount();
-        cut::P kept = s.hit;
-        s.hit = cut::settle(s.flat.rim, at);
-        ask(b, site, strength);
-        s.hit = kept;
+        Hole hole{cut::settle(s.flat.rim, at), 0, 0, shot};
+        squeeze(s.flat.rim, hole.at, hole.x, hole.y);
+        ask(b, site, hole, strength);
     }
     if (!changed) {
-        if (s.state == Cracked) play(Noise::Crack, frameOf(b, s.owner).out(s.flat.at(s.hit)), 0.45f);
+        if (s.state == Cracked) play(shot ? Noise::Hole : Noise::Crack, frameOf(b, s.owner).out(s.flat.at(cut::settle(s.flat.rim, at))), 0.5f);
         return false;
     }
     s.since = world.minutes;
@@ -259,7 +263,7 @@ static void shoot(Vec3 start, Vec3 way, float range) {
     bool mine = touching(start) < 2.2f;
     if (!mine && !world.host) return;
     Vec3 clear = start;
-    float strength = mine ? bulletStrength(world.damage) : 0.55f;
+    float strength = bulletStrength(mine ? world.damage : 38);
     for (auto& f : trace(start, way, std::min(range, 250.f))) {
         Site& s = f.body->sites[f.site];
         bool fixture = f.body->group >= 0, open = s.pane->flags & Open;
@@ -269,7 +273,7 @@ static void shoot(Vec3 start, Vec3 way, float range) {
         if (s.state != Broken) {
             if (!mine && GetTickCount() - s.asked < 1500) return;
             if (!mine) s.foreign = GetTickCount();
-            strike(*f.body, f.site, f.at, strength, way, 4.2f, mine);
+            strike(*f.body, f.site, f.at, strength, way, 2.6f + 1.9f * std::min(strength, 1.3f), mine, true);
         }
         if (!open) return;
         openFor(at, turned(frameOf(*f.body, s.owner).turn, s.flat.n));
@@ -417,9 +421,10 @@ static void watchMovers() {
 
 static void mendPane(Body& b, int site) {
     Site& s = b.sites[site];
-    s.state = Whole, s.strain = 0, s.guessed = 0;
+    s.state = Whole, s.strain = 0, s.guessed = 0, s.holes.clear();
+    b.stale = true;
     for (auto& o : b.sites)
-        if (o.state != Whole) return redraw(b);
+        if (o.state != Whole) return;
     mend(b);
 }
 
@@ -459,12 +464,15 @@ static void publish(uint64_t lobby) {
     std::string text = "0";
     if (enabled) {
         text = heading();
-        for (auto& b : bodies())
-            for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
-                if (b->sites[i].state == Whole || (b->group < 0 && (b->id < 0 || i > 63))) continue;
-                std::string one = markOf(*b, i, b->sites[i].state == Broken ? 'b' : 'c');
-                if (text.size() + one.size() < listRoom) text += one;
-            }
+        for (size_t turn = 0; turn < mostHoles; turn++)
+            for (auto& b : bodies())
+                for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
+                    const Site& s = b->sites[i];
+                    if (s.state == Whole || s.holes.size() <= turn || (b->group < 0 && (b->id < 0 || i > 63)) || (turn && s.state == Broken)) continue;
+                    const Hole& hole = s.state == Broken ? s.holes.back() : s.holes[turn];
+                    std::string one = markOf(*b, i, hole, s.state == Broken ? 'b' : hole.shot ? 'h' : 'c');
+                    if (text.size() + one.size() < listRoom) text += one;
+                }
     }
     if (text == world.published) return;
     if (il::value(il::callStatic(cLobbies(), "SetLobbyData", {&lobby, il::str(listKey), il::str(text)}), false)) world.published = text;
@@ -494,23 +502,31 @@ static void receive(uint64_t lobby) {
     bool allowed = text.size() <= listRoom + 64 && text.rfind(head, 0) == 0;
     if (allowed != world.allowed) logf("glass: the host %s", allowed ? "shares broken windows" : "has no matching breakable glass, windows stay whole");
     world.allowed = allowed;
-    std::set<std::pair<Body*, int>> listed;
+    std::map<std::pair<Body*, int>, Told> listed;
     size_t at = head.size();
     int changed = 0;
     for (Mark m; allowed && readMark(text, at, m);) {
         int site = 0;
         Body* b = bodyFor(m, site);
         if (!b) continue;
-        listed.insert({b, site});
+        b->built = GetTickCount();
+        Told& told = listed[{b, site}];
+        if (m.state == 'b') told.state = Broken, told.holes.clear();
+        if (told.holes.size() < mostHoles) told.holes.push_back({unsqueeze(b->sites[site].flat.rim, m.x, m.y), m.x, m.y, m.state == 'h'});
+    }
+    for (auto& [place, told] : listed) {
+        auto [b, site] = place;
         Site& s = b->sites[site];
-        State want = m.state == 'b' ? Broken : Cracked;
-        if (s.state == want || (s.state == Broken && s.guessed && GetTickCount() - s.guessed < 8000) || ++changed > 24) continue;
-        s.state = want;
-        s.strain = want == Broken ? 1.f : 0.55f;
-        s.hit = unsqueeze(s.flat.rim, m.x, m.y);
+        bool guessing = s.guessed && GetTickCount() - s.guessed < 8000, more = told.holes.size() > s.holes.size();
+        if (s.state == Broken && (told.state == Broken || guessing)) continue;
+        if (s.state == Cracked && told.state == Cracked && (sameHoles(s.holes, told.holes) || (guessing && !more))) continue;
+        if (++changed > 24) continue;
+        bool loud = told.state == Broken || more;
+        s.state = told.state, s.holes = std::move(told.holes), s.hit = s.holes.back().at;
+        s.strain = toughness(s) * (s.state == Broken ? 1.f : std::min(0.85f, 0.3f * s.holes.size()));
         Vec3 out = turned(frameOf(*b, s.owner).turn, s.flat.n);
-        if (world.synced) show(*b, site, out * -1, 3);
-        else redraw(*b);
+        if (world.synced && loud) show(*b, site, out * -1, 3);
+        else b->stale = true;
     }
     world.synced |= allowed && changed <= 24;
     for (auto& b : bodies())
@@ -546,7 +562,7 @@ static void hear(uint64_t who, const std::string& text) {
         s.asked = GetTickCount();
         if (GetTickCount() - s.foreign < 1500) continue;
         Vec3 out = turned(frameOf(*b, s.owner).turn, s.flat.n);
-        strike(*b, site, unsqueeze(s.flat.rim, m.x, m.y), std::min(power / 20.f, 1.5f), out * -1, 3.2f, false);
+        strike(*b, site, unsqueeze(s.flat.rim, m.x, m.y), std::min(power / 20.f, 2.f), out * -1, 3.2f, false, power & 1);
     }
     world.heard[who] = newest;
 }
@@ -645,7 +661,7 @@ static void tick(const Frame& f) {
     world.player.set(f.player);
     if (Object* t = transformOf(f.camera)) {
         Pose p = poseOf(t);
-        world.eye = p.at, world.look = turned(p.turn, {0, 0, 1});
+        world.sight = p, world.eye = p.at, world.look = turned(p.turn, {0, 0, 1});
     }
     world.damage = il::alive(f.gun) ? il::get<float>(f.gun, "Damage", 0.f) : 0;
     if (was && !enabled) wipe();
@@ -663,11 +679,13 @@ static void tick(const Frame& f) {
     for (int i = 0; i < 2 && !world.late.empty(); i++) {
         Late l = world.late.front();
         world.late.pop_front();
-        if (Body* b = scenery(l.group); b && standing(*b, b->sites[l.site])) strike(*b, l.site, l.at, 1.2f, l.push, 6, false);
+        if (Body* b = scenery(l.group); b && standing(*b, b->sites[l.site])) strike(*b, l.site, l.at, 6, l.push, 6, false);
     }
     if (!f.paused) watchMovers();
     repair();
-    fly(f.paused ? 0 : f.dt);
+    for (auto& b : bodies())
+        if (b->stale && !b->failed) redraw(*b);
+    fly(f.paused ? 0 : f.dt, world.sight);
 }
 
 static void settings() {

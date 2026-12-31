@@ -2,6 +2,7 @@
 #include "game.hpp"
 #include "il2cpp.hpp"
 #include "module.hpp"
+#include "outfits.hpp"
 #include "style.hpp"
 #include "weapons.hpp"
 #include <algorithm>
@@ -71,6 +72,15 @@ static void keepLook(const std::string& name) {
     savesDirty = true;
 }
 
+static void rename(int index, std::string name) {
+    name = outfits::cleanName(name);
+    bool taken = std::any_of(shown.saved.begin(), shown.saved.end(), [&](const Saved& s) { return &s != &shown.saved[index] && s.name == name; });
+    if (name.empty() || taken) return void(shown.note = name.empty() ? "Type a name first." : "Another look already has this name.");
+    shown.saved[index].name = name;
+    shown.note = "Look renamed.";
+    savesDirty = true;
+}
+
 static void leaving() {
     bool unsaved = !(shown.look == first);
     if (unsaved && (!warned || GetTickCount() - warned > 5000)) {
@@ -92,6 +102,7 @@ static void answer(const Answer& a) {
         case Ask::Keep: keepLook(a.name); break;
         case Ask::Load: if (valid) replace(shown.saved[a.index].look); break;
         case Ask::Drop: if (valid) shown.saved.erase(shown.saved.begin() + a.index), savesDirty = true; break;
+        case Ask::Rename: if (valid) rename(a.index, a.name); break;
         case Ask::None: break;
     }
 }
@@ -196,6 +207,7 @@ static void opening(const Frame& f) {
 static void editing(const Frame& f) {
     if (studioLost()) {
         leaveAsk = 0, open = false;
+        outfits::endTrial();
         studioClose(f.camera, true);
         return logf("character: editor closed because the game opened something else");
     }
@@ -215,6 +227,7 @@ static void editing(const Frame& f) {
         return;
     }
     open = false;
+    outfits::endTrial();
     studioClose(f.camera);
 }
 

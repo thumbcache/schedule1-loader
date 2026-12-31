@@ -1,5 +1,6 @@
 #include "character.hpp"
 #include "common.hpp"
+#include "outfits.hpp"
 #include "style.hpp"
 #include <algorithm>
 #include <cmath>
@@ -210,8 +211,22 @@ static void marksPage(Look& l, std::string& note) {
     ui::hintText("Scars are only seen by players who have this mod.");
 }
 
+static int renaming = -1;
+static void renameLook(const Shown& s, ImVec2 p, Answer& out) {
+    static char name[40];
+    static int shown = -1;
+    if (shown != renaming) snprintf(name, sizeof name, "%s", s.saved[renaming].name.c_str()), shown = renaming;
+    ImGui::SetCursorScreenPos({p.x + 72 * G, p.y + 6 * G});
+    ui::gameInput("##rename", "Name", name, sizeof name, 300);
+    ImGui::SetCursorScreenPos({p.x + 380 * G, p.y + 7 * G});
+    if (ui::gameButton("Save name", {96 * G, 28 * G}, 0x278218, 0x3BB727, 13)) out.ask = Ask::Rename, out.index = renaming, out.name = name, renaming = shown = -1;
+    ImGui::SetCursorScreenPos({p.x + 482 * G, p.y + 7 * G});
+    if (ui::gameButton("Back", {70 * G, 28 * G}, 0x707070, 0x4D4D4D, 13)) renaming = shown = -1;
+}
+
 static void looksPage(Shown& s, Answer& out) {
     static char name[40];
+    ui::hintText("A look is your body, skin, face and hair. Clothes are under Outfits.");
     title("Keep this look");
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10 * G);
     ui::gameInput("##name", "Name", name, sizeof name, 400);
@@ -228,11 +243,16 @@ static void looksPage(Shown& s, Answer& out) {
         d->AddRectFilled(p, {p.x + w, p.y + 42 * G}, ui::tone(0xFFFFFF, 0.04f));
         d->AddRectFilled({p.x + 10 * G, p.y + 9 * G}, {p.x + 34 * G, p.y + 33 * G}, paint(s.saved[i].look.skin), 4 * G);
         d->AddRectFilled({p.x + 38 * G, p.y + 9 * G}, {p.x + 62 * G, p.y + 33 * G}, paint(s.saved[i].look.hairColor), 4 * G);
-        ui::write({p.x + 74 * G, p.y + 21 * G}, s.saved[i].name.c_str(), 14, ui::tone(0xFFFFFF));
-        ImGui::SetCursorScreenPos({p.x + w - 176 * G, p.y + 7 * G});
-        if (ui::gameButton("Use", {80 * G, 28 * G}, 0x278218, 0x3BB727, 14)) out.ask = Ask::Load, out.index = i;
-        ImGui::SetCursorScreenPos({p.x + w - 88 * G, p.y + 7 * G});
-        if (ui::gameButton("Delete", {80 * G, 28 * G}, 0x707070, 0x4D4D4D, 14)) out.ask = Ask::Drop, out.index = i;
+        if (renaming == i) renameLook(s, p, out);
+        else {
+            ui::write({p.x + 74 * G, p.y + 21 * G}, s.saved[i].name.c_str(), 14, ui::tone(0xFFFFFF));
+            ImGui::SetCursorScreenPos({p.x + w - 264 * G, p.y + 7 * G});
+            if (ui::gameButton("Use", {80 * G, 28 * G}, 0x278218, 0x3BB727, 14)) out.ask = Ask::Load, out.index = i;
+            ImGui::SetCursorScreenPos({p.x + w - 176 * G, p.y + 7 * G});
+            if (ui::gameButton("Rename", {80 * G, 28 * G}, 0x707070, 0x4D4D4D, 14)) renaming = i;
+            ImGui::SetCursorScreenPos({p.x + w - 88 * G, p.y + 7 * G});
+            if (ui::gameButton("Delete", {80 * G, 28 * G}, 0x707070, 0x4D4D4D, 14)) out.ask = Ask::Drop, out.index = i, renaming = -1;
+        }
         ImGui::SetCursorScreenPos({p.x, p.y + 47 * G});
         ImGui::Dummy({1, 0});
         ImGui::PopID();
@@ -266,17 +286,17 @@ static void footer(Shown& s, Answer& out, float h) {
     button(20, 84, "Undo", s.canUndo, 0x707070, 0x4D4D4D, Ask::Undo);
     button(110, 84, "Redo", s.canRedo, 0x707070, 0x4D4D4D, Ask::Redo);
     button(200, 84, "Reset", s.canUndo, 0x707070, 0x4D4D4D, Ask::Reset);
-    button(436, 104, "Cancel", true, 0x707070, 0x4D4D4D, Ask::Cancel);
-    button(546, 114, "Save", true, 0x278218, 0x3BB727, Ask::Save);
+    button(526, 104, "Cancel", true, 0x707070, 0x4D4D4D, Ask::Cancel);
+    button(636, 114, "Save", true, 0x278218, 0x3BB727, Ask::Save);
 }
 
 static void viewBar(Shown& s) {
     static const char* names[] = {"Whole body", "Face"};
     for (int i = 0; i < 2; i++) {
-        ImGui::SetCursorScreenPos(ui::inside(400 + i * 128.f, 14));
+        ImGui::SetCursorScreenPos(ui::inside(490 + i * 128.f, 14));
         if (chip(names[i], (s.view.zoom > 0.5f) == (i == 1), 122 * G, 0x707070)) s.view.zoom = (float)i;
     }
-    ImGui::SetCursorScreenPos(ui::inside(272, 14));
+    ImGui::SetCursorScreenPos(ui::inside(362, 14));
     if (chip(s.view.clothes ? "Clothes on" : "Clothes off", false, 122 * G)) s.view.clothes = !s.view.clothes;
 }
 
@@ -288,16 +308,17 @@ static void page(Shown& s, int tab, Answer& out) {
     if (tab == 3) hairPage(l);
     if (tab == 4) marksPage(l, s.note);
     if (tab == 5) looksPage(s, out);
+    if (tab == 6) outfits::page(s.note);
 }
 
 Answer drawEditor(Shown& s) {
-    static const char* tabs[] = {"Body", "Skin", "Face", "Hair", "Marks", "Looks"};
+    static const char* tabs[] = {"Body", "Skin", "Face", "Hair", "Marks", "Looks", "Outfits"};
     static int tab;
     Answer out;
     changed = false;
     std::string before = s.note;
     ImVec2 screen = ImGui::GetIO().DisplaySize;
-    float w = 680, h = 1000;
+    float w = 770, h = 1000;
     G = std::min(screen.y / 1080, screen.x * 0.42f / w);
     ImVec2 size{w * G, h * G}, at{std::floor(screen.x - size.x - 30 * G), std::floor((screen.y - size.y) / 2)};
     turnAvatar(s, at.x);
@@ -313,7 +334,7 @@ Answer drawEditor(Shown& s) {
     ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + size.x, at.y + size.y}, ui::tone(0, 0.784f));
     ui::write({at.x + 30 * G, at.y + 30 * G}, "Character", 18, ui::tone(0xFFFFFF));
     viewBar(s);
-    ui::gameTabs(tabs, 6, tab);
+    ui::gameTabs(tabs, 7, tab);
     ui::gameContent(tabs[tab], w - 40, h - 80 - 88);
     page(s, tab, out);
     ui::endGameContent();

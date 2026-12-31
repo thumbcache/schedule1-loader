@@ -1,4 +1,5 @@
 #include "use_clips.hpp"
+#include "use_treat.hpp"
 #include <vector>
 
 namespace use {
@@ -71,7 +72,9 @@ static Grip between(V at, V ahead, V fingers) {
     return {at, yz(across(fingers, ahead), -ahead), 26, 14, 24, -1};
 }
 
-static const V lips{0, -0.0335f, 0.052f}, tongue{0, -0.056f, 0.044f}, restElbow[2] = {{-0.09f, -0.14f, 0.01f}, {0.11f, -0.14f, 0.01f}};
+V mouthFor(float tangent) { return {0, -std::max(0.0178f, 0.02f * std::clamp(tangent, 0.3f, 1.4f) + 0.0015f), 0.010f}; }
+
+static const V restElbow[2] = {{-0.09f, -0.14f, 0.01f}, {0.11f, -0.14f, 0.01f}};
 
 static Look plain(const substances::Dose& d) {
     Look l;
@@ -85,6 +88,7 @@ static bool names(const std::string& id, const char* word) { return id.find(word
 
 Look lookFor(const substances::Dose& d) {
     Look l = plain(d);
+    if (treat::lookFor(d, l)) return l;
     const std::string& id = d.item;
     switch (d.way) {
     case Way::Joint: l.model = Joint; break;
@@ -111,12 +115,15 @@ Look lookFor(const substances::Dose& d) {
     return l;
 }
 
+static constexpr float prepared = 5.7f;
+
 bool supported(Way way) { return way == Way::Vape || way == Way::Pipe || way == Way::Joint || way == Way::Snort || way == Way::Blotter || way == Way::Swallow || way == Way::Eat || way == Way::Drink || way == Way::Shot; }
 
 Clip clipFor(const Look& l) {
+    if (treat::shows(l.model)) return treat::clipFor(l);
     switch (l.way) {
     case Way::Joint: return {7.9f, 4.4f, {{1.05f, SoundLighter}, {1.75f, SoundBurn}}, 2};
-    case Way::Snort: return {5.4f, 3.2f, {{0.75f, SoundCut}, {2.05f, SoundSnort}}, 2};
+    case Way::Snort: return {prepared + 5.7f, prepared + 3.4f, {{2.6f, SoundCut}, {3.15f, SoundCut}, {3.95f, SoundCut}, {4.55f, SoundCut}, {prepared + 2.05f, SoundSnort}, {prepared + 2.8f, SoundSnort}}, 6, prepared + 0.1f};
     case Way::Blotter: return {3.7f, 2.8f, {}, 0};
     case Way::Swallow: return {3.6f, 2.3f, {}, 0};
     case Way::Eat: return {4.2f, 3.2f, {{1.35f, SoundEat}}, 1};
@@ -147,9 +154,9 @@ static void lighter(float t, V flameAt, Scene& s, float stay = 0) {
 
 static float cough(float t, float at) { return pulse(t, at, at + 0.07f, at + 0.24f) + 0.7f * pulse(t, at + 0.34f, at + 0.41f, at + 0.6f); }
 
-static void joint(float t, Scene& s) {
-    V mouthAim{0.06f, 0.2f, 1}, restAim{-0.45f, 0.3f, 0.85f}, low{0.045f, -0.115f, 0.05f}, rest{0.013f, -0.015f, 0.056f}, held{0.002f, -0.026f, 0.05f};
-    V atLips = held + unit(mouthAim) * 0.0058f;
+static void joint(V mouth, float t, Scene& s) {
+    V mouthAim{0.06f, 0.2f, 1}, restAim{-0.45f, 0.3f, 0.85f}, low{0.045f, -0.115f, 0.05f}, rest{0.013f, -0.015f, 0.056f};
+    V atLips = mouth + unit(mouthAim) * 0.0110f;
     V mouthFingers{-0.62f, 0.78f, 0}, restFingers{-0.6f, 0.75f, 0.3f};
     std::vector<Key> right = {{0, between(low, restAim, restFingers)}, {0.85f, between(atLips, mouthAim, mouthFingers)}, {3.55f, between(atLips, mouthAim, mouthFingers)},
         {4.25f, between(rest, restAim, restFingers)}, {7.0f, between(rest + V{0.001f, 0.001f, 0}, restAim, restFingers)}, {7.9f, between(V{0.045f, -0.14f, 0.095f}, V{-1, 0, 0}, V{0, 0.3f, 1})}};
@@ -160,8 +167,9 @@ static void joint(float t, Scene& s) {
     g = along(right, t);
     g.facing = g.facing * around(V{0, 1, 0}, turned * 26) * around(V{1, 0, 0}, tap * -9);
     g.at = g.at + V{0.004f, -0.003f, 0.004f} * turned;
-    Place stick = Place{g.at, g.facing * around(V{0, 1, 0}, 180)} * Place{{0, 0, -0.0058f}, {}};
+    Place stick = Place{g.at, g.facing * around(V{0, 1, 0}, 180)} * Place{{0, 0, -0.0110f}, {}};
     s.add(Joint, stick);
+    s.end = stick.at;
     Place end = stick * Place{{0, 0, 0.0198f}, {}};
     s.tip = end.at;
     float lit = ramp(t, 1.5f, 1.9f), draw = pulse(t, 1.7f, 2.3f, 2.65f) + pulse(t, 2.6f, 3.1f, 3.5f);
@@ -169,12 +177,12 @@ static void joint(float t, Scene& s) {
     if (s.glow > 0.02f) s.add(Ember, end, V{1, 1, 1} * (0.8f + 0.2f * s.glow));
     s.wisp = lit * (1 - 0.6f * clamp01(draw));
     s.exhale = pulse(t, 4.6f, 5.0f, 6.0f);
-    lighter(t, (Place{atLips, yz(across(V{0, 1, 0}, unit(mouthAim)), mouthAim)} * Place{{0, 0, 0.0145f}, {}}).at, s);
+    lighter(t, (Place{atLips, yz(across(V{0, 1, 0}, unit(mouthAim)), mouthAim)} * Place{{0, 0, 0.0093f}, {}}).at, s);
     float hack = cough(t, 5.7f);
     s.view = {-2.5f * clamp01(draw) - 5 * pulse(t, 4.3f, 5.0f, 5.7f) + 3.2f * hack, 0.8f * hack, 1.2f * hack};
 }
 
-static constexpr float realMetre = viewSize;
+static constexpr float realMetre = viewSize, strawLength = 0.0268f;
 
 struct Smoking { float grip, at, back, out, end, thumbIn; V mouthAim; };
 static Place smokingHand(const Smoking& w, float t, V mouth, V rest, Scene& s) {
@@ -194,8 +202,9 @@ static void vape(const Look& l, float t, Scene& s) {
     bool slow = l.model == Vaporiser;
     float from = slow ? 1.3f : 0.95f, until = slow ? 3.5f : 2.35f, out = until + (slow ? 1.35f : 0.75f);
     Smoking w = slow ? Smoking{0.088f, 0.95f, 3.55f, 6.4f, 7.4f, 46, {0.05f, -0.02f, 1}} : Smoking{0.06f, 0.8f, 2.4f, 4.3f, 5.2f, 27, {0.06f, 0.04f, 1}};
-    Place body = smokingHand(w, t, {0.002f, -0.028f, 0.046f}, slow ? V{0.013f, -0.022f, 0.062f} : V{0.012f, -0.019f, 0.058f}, s);
+    Place body = smokingHand(w, t, l.mouth, slow ? V{0.013f, -0.022f, 0.062f} : V{0.012f, -0.019f, 0.058f}, s);
     s.add(l.model, body);
+    s.end = body.at;
     float draw = during(t, from, from + 0.25f, until - 0.2f, until);
     s.glow = draw;
     if (slow) {
@@ -208,13 +217,13 @@ static void vape(const Look& l, float t, Scene& s) {
     s.view = {-2.5f * draw - (slow ? 6.f : 5.f) * pulse(t, out - 0.2f, out + 0.5f, out + 1.3f) + 2 * sink, slow ? 1.4f * sink * std::sin(t * 2.1f) : 0, slow ? 3.2f * sink * std::sin(t * 1.7f) : 0};
 }
 
-static void pipe(float t, Scene& s) {
-    V mouth{0.002f, -0.027f, 0.046f};
+static void pipe(V mouth, float t, Scene& s) {
     Smoking w{0.040f, 0.85f, 3.55f, 6.4f, 7.4f, 24, {0.05f, 0.06f, 1}};
     Place body = smokingHand(w, t, mouth, {0.013f, -0.018f, 0.056f}, s);
     float hot = during(t, 1.2f, 1.9f, 3.1f, 4.4f), draw = during(t, 1.9f, 2.4f, 3.2f, 3.5f), roll = 9 * std::sin((t - 1.3f) * 3.4f) * during(t, 1.3f, 1.6f, 2.9f, 3.2f);
     body = body * Place{{}, around({0, 0, 1}, roll)};
     s.add(GlassPipe, body);
+    s.end = body.at;
     if (hot > 0.03f) s.add(Fog, body * Place{{0, 0, 0.103f * realMetre}, {}}, V{1.4f, 1.4f, 1.4f} * hot);
     s.tip = (body * Place{{0, 0.016f * realMetre, 0.103f * realMetre}, {}}).at;
     s.wisp = 0.7f * during(t, 1.8f, 2.4f, 3.6f, 5.2f);
@@ -226,40 +235,103 @@ static void pipe(float t, Scene& s) {
     s.view = {-2 * draw - 5 * pulse(t, 4.5f, 5.1f, 5.9f) + 3 * hack, 0.7f * hack, 1.4f * hack + 1.2f * std::sin(t * 31) * pulse(t, 4.4f, 4.6f, 5.0f)};
 }
 
-static void snort(float t, Scene& s) {
-    float dip = ramp(t, 1.45f, 2.05f) * (1 - ramp(t, 3.1f, 3.6f)), pull = ramp(t, 2.1f, 3.0f), in = ramp(t, 0, 0.8f), out = ramp(t, 4.2f, 5.3f);
-    V nearer = V{0.002f, 0.007f, -0.014f} * dip;
-    V tray = mix(mix(V{-0.045f, -0.115f, 0.06f}, V{-0.005f, -0.036f, 0.080f}, in), V{-0.045f, -0.115f, 0.06f}, ramp(t, 3.5f, 4.4f)) + nearer;
-    Q flat = around(V{1, 0, 0}, -32) * around(V{0, 1, 0}, 14) * around(V{0, 0, 1}, -5 * (1 - in));
-    Place mirror{tray, flat};
-    s.shown[Left] = t < 4.4f;
-    s.grip[Left] = {tray + turn(flat, V{-0.0035f, -0.0045f, -0.005f}), yz(turn(flat, V{0.45f, 0, 0.9f}), turn(flat, V{0, 1, 0})), 14, 20, 0, 0.0004f};
-    if (s.shown[Left]) s.add(Mirror, mirror);
-    V start{-0.0078f, 0.0008f, 0.0035f};
-    float gone = 0.0155f * pull;
-    if (pull < 0.985f && s.shown[Left]) s.add(Powder, mirror * Place{start + V{gone, 0, 0}, {}}, V{1 - pull, 1.5f, 1.4f});
-    V foot = (mirror * Place{start + V{gone + 0.0004f, 0.0006f, 0}, {}}).at, up = unit(V{0.12f, 0.62f, -0.6f});
-    float down = ramp(t, 0.9f, 1.6f) * (1 - ramp(t, 3.0f, 3.35f)), wipe = pulse(t, 3.45f, 3.95f, 4.6f);
-    V hover{0.018f, -0.034f, 0.078f};
-    V base = mix(mix(V{0.045f, -0.115f, 0.06f}, hover, ramp(t, 0.25f, 0.95f)), foot, down);
-    base = mix(base, V{0.012f, -0.052f, 0.060f}, wipe * (1 - out));
-    base = mix(base, V{0.045f, -0.115f, 0.05f}, out);
+struct Tray { Place place; V normal; };
+static Q rolled(float degrees) { return around(V{0, 0, 1}, degrees); }
+
+static void tipBag(const Tray& tray, float t, Scene& s) {
+    float in = ramp(t, 0.25f, 0.9f) * (1 - ramp(t, 1.8f, 2.25f)), tip = ramp(t, 0.8f, 1.2f);
+    float shake = std::sin(t * 34) * during(t, 1.15f, 1.25f, 1.6f, 1.75f);
+    Q roll = around(V{0, 1, 0}, -38) * around(V{1, 0, 0}, -12) * rolled(mix(-52.f, -8.f, tip) + 4 * shake);
+    V up = turn(roll, V{0, 1, 0}), palm = turn(roll, V{-1, 0, 0});
+    V mouthOfBag = tray.place.at + tray.normal * 0.0105f + V{0.0005f, 0.0006f * shake, 0};
+    V at = mix(V{0.05f, -0.13f, 0.05f}, mouthOfBag + up * 0.0125f, in);
+    s.shown[Right] = true;
+    s.grip[Right] = rod(Right, at, up, palm, 58, 46, 8);
+    s.add(Bag, {at - up * 0.0064f, yz(-up, palm)});
+    if (tip > 0.9f && t < 1.75f) s.add(Grains, {at - up * 0.0122f, {}}, V{1, 1 + 0.12f * std::sin(t * 41), 1});
+}
+
+struct Blade { V at; float yaw, tilt; };
+static Blade bladeAt(float t) {
+    float chop = during(t, 2.55f, 2.6f, 3.6f, 3.65f), beat = std::fabs(std::sin((t - 2.6f) * 3.1416f / 0.17f));
+    Blade b{{mix(0.0055f, -0.0055f, ramp(t, 2.6f, 3.1f)) + 0.009f * ramp(t, 3.15f, 3.6f), 0.0008f + 0.0032f * beat * chop, 0.0004f}, 38, 0};
+    auto go = [&](V to, float yaw, float tilt, float from, float until) {
+        float k = ramp(t, from, until), hop = 4 * k * (1 - k);
+        b.at = mix(b.at, to, k) + V{0, 0.0045f * hop, 0};
+        b.yaw = mix(b.yaw, yaw, k), b.tilt = mix(b.tilt, tilt, k);
+    };
+    auto drag = [&](float along, float from, float until) { b.at.x += along * ramp(t, from, until); };
+    go({-0.0065f, 0.0008f, 0.0042f}, 66, 14, 3.68f, 3.9f), drag(0.0125f, 3.92f, 4.35f);
+    go({-0.0065f, 0.0008f, -0.0023f}, 66, 14, 4.36f, 4.55f), drag(0.0125f, 4.56f, 4.95f);
+    go({0, 0.0008f, 0.0050f}, 84, 4, 4.96f, 5.12f), go({0, 0.0008f, 0.0043f}, 84, 4, 5.12f, 5.24f);
+    go({0, 0.0008f, -0.0016f}, 84, 4, 5.26f, 5.42f), go({0, 0.0008f, -0.0023f}, 84, 4, 5.42f, 5.54f);
+    return b;
+}
+
+static void useCard(const Tray& tray, float t, Scene& s) {
+    Blade b = bladeAt(t);
+    float in = ramp(t, 2.15f, 2.6f) * (1 - ramp(t, 5.52f, 6.0f));
+    Q facing = tray.place.facing * around(V{0, 1, 0}, -b.yaw) * rolled(-b.tilt);
+    V up = turn(facing, V{0, 1, 0}), palm = turn(facing, V{-1, 0, 0});
+    V edge = mix(V{0.055f, -0.13f, 0.05f}, (tray.place * Place{b.at, {}}).at, in);
+    s.shown[Right] = true;
+    s.grip[Right] = rod(Right, edge + up * 0.0125f, up, palm, 58, 46, 8);
+    s.add(Card, {edge, yz(up, palm)});
+}
+
+static void showPowder(const Tray& tray, float t, const float pulls[2], Scene& s) {
+    static constexpr float depth[2] = {0.0035f, -0.0030f};
+    float poured = ramp(t, 1.2f, 1.8f), cut = ramp(t, 2.6f, 3.6f), first = ramp(t, 3.92f, 4.35f), second = ramp(t, 4.56f, 4.95f), rest = 1 - 0.45f * first - 0.55f * second;
+    if (poured > 0.02f && rest > 0.03f) s.add(Heap, tray.place * Place{{0, 0.0008f, 0.0002f}, around(V{0, 1, 0}, 40 * cut)}, V{(0.35f + 0.65f * poured) * mix(1.f, 1.55f, cut) * rest, poured * mix(1.f, 0.34f, cut) * mix(0.5f, 1.f, rest), (0.35f + 0.65f * poured) * mix(1.f, 1.2f, cut) * rest});
+    for (int i = 0; i < 2; i++) {
+        float made = i ? second : first, left = 1 - pulls[i], neat = i ? ramp(t, 5.42f, 5.54f) : ramp(t, 5.12f, 5.24f);
+        if (made < 0.03f || left < 0.02f) continue;
+        Place start{{-0.0078f + 0.0155f * pulls[i], 0.0008f, depth[i] + 0.0008f * (1 - neat)}, around(V{0, 1, 0}, 5 * (1 - neat))};
+        s.add(i ? SecondLine : Powder, tray.place * start, V{made * left, mix(0.9f, 1.5f, neat), mix(2.3f, 1.4f, neat)});
+    }
+}
+
+static void snort(V mouth, float time, Scene& s) {
+    float t = time - prepared;
+    float dip = ramp(t, 1.35f, 2.0f) * (1 - ramp(t, 3.4f, 3.95f)), in = ramp(time, 0, 0.7f), out = ramp(t, 4.6f, 5.6f), away = ramp(t, 3.9f, 4.8f), over = ramp(t, 2.55f, 2.85f);
+    float pulls[2] = {ramp(t, 2.08f, 2.55f), ramp(t, 2.85f, 3.32f)}, work = during(time, 0.3f, 0.9f, prepared + 0.2f, prepared + 1.2f);
+    Q flat = around(V{1, 0, 0}, mix(-34.f, -44.f, dip)) * around(V{0, 1, 0}, 6) * around(V{0, 0, 1}, -5 * (1 - in));
+    V nose = mouth + V{0.002f, 0.0015f, 0.003f}, lineAt = nose + unit(V{0.02f, -0.36f, 0.93f}) * strawLength, below{-0.045f, -0.12f, 0.06f};
+    float side = mix(0.0035f, -0.0030f, over);
+    V at = mix(mix(below, mix(V{-0.004f, -0.034f, 0.078f}, V{-0.002f, -0.030f, 0.072f}, work), in), below, away);
+    at = mix(at, lineAt - turn(flat, V{0.0004f, 0.0014f, side}), dip);
+    Tray tray{{at, flat}, turn(flat, V{0, 1, 0})};
+    s.shown[Left] = t < 4.8f;
+    s.grip[Left] = {at + turn(flat, V{-0.0055f, -0.0050f, -0.004f}), yz(turn(flat, V{0.45f, 0, 0.9f}), tray.normal), 14, 20, 0, 0.0004f};
+    if (s.shown[Left]) s.add(Mirror, tray.place), showPowder(tray, time, pulls, s);
+    float jerk = pulse(t, 3.3f, 3.5f, 4.2f), sniff = pulse(t, 4.3f, 4.4f, 4.55f) + pulse(t, 4.62f, 4.7f, 4.86f);
+    s.view = {5 * work + 21 * dip - 9 * jerk - 1.6f * sniff, 3 * dip * (pulls[0] + pulls[1] - 1), -3.5f * jerk + 1.5f * std::sin(t * 38) * pulse(t, 3.4f, 3.55f, 3.9f)};
+    s.end = V{0, -1, 0};
+    if (time < 2.2f) return tipBag(tray, time, s);
+    if (t < 0.3f) return useCard(tray, time, s);
+    float gone = 0.0155f * mix(pulls[0], pulls[1], over);
+    V foot = (tray.place * Place{{-0.0074f + gone, 0.0014f + 0.0035f * 4 * over * (1 - over), side}, {}}).at, up = unit(nose - foot);
+    float down = ramp(t, 0.9f, 1.6f) * (1 - ramp(t, 3.3f, 3.7f)), wipe = pulse(t, 3.8f, 4.3f, 4.95f);
+    V low{0.045f, -0.12f, 0.06f};
+    V base = mix(mix(low, V{0.018f, -0.034f, 0.078f}, ramp(t, 0.3f, 0.95f)), foot, down);
+    base = mix(mix(base, V{0.012f, -0.052f, 0.060f}, wipe * (1 - out)), low, out);
     V lean = unit(mix(V{-0.1f, 0.9f, -0.35f}, up, down));
     s.shown[Right] = true;
-    s.grip[Right] = rod(Right, base + lean * 0.0162f, lean, V{-0.85f, -0.1f, -0.25f}, 60, 50, 10);
-    s.add(Straw, {base, yz(lean, V{1, 0, 0.2f})}, V{1.15f, 1.3f, 1.15f});
-    s.mouth = base + lean * 0.0228f;
-    float jerk = pulse(t, 3.0f, 3.18f, 3.9f), sniff = pulse(t, 3.95f, 4.05f, 4.2f) + pulse(t, 4.28f, 4.36f, 4.52f);
-    s.view = {13 * dip - 9 * jerk - 1.6f * sniff, 4 * dip * (pull - 0.5f), -3.5f * jerk + 1.5f * std::sin(t * 38) * pulse(t, 3.1f, 3.25f, 3.6f)};
+    s.grip[Right] = rod(Right, base + lean * mix(0.0162f, 0.0125f, down), lean, V{-0.85f, -0.1f, -0.25f}, 60, 50, 10);
+    s.add(Straw, {base, yz(lean, V{1, 0, 0.2f})}, V{1.15f, strawLength / 0.0175f, 1.15f});
+    s.end = base + lean * strawLength;
 }
+
+static const V clearOfFace{0.012f, -0.004f, 0.02f};
 
 static void placeOnTongue(const Look& l, float t, Scene& s) {
     bool pill = l.model == Pill;
     float shift = pill ? 0.75f : 0;
     float given = pill ? 1.4f : 2.25f, in = ramp(t, 0, 0.75f), show = pill ? 0 : during(t, 0.6f, 1.1f, 1.45f, 1.9f), clear = pulse(t, given + 0.02f, given + 0.5f, given + 1.3f), leave = ramp(t, given + 0.45f, given + 1.2f);
     float up = ramp(t, 1.6f - shift, given - 0.12f);
-    V at = mix(mix(V{0.045f, -0.115f, 0.05f}, pill ? V{0.007f, -0.022f, 0.066f} : mix(V{0.007f, -0.016f, 0.054f}, V{0.004f, -0.0055f, 0.041f}, show), in), tongue, up);
-    at = mix(at, V{0.045f, -0.115f, 0.045f}, leave) + V{0.01f, 0.036f, 0.016f} * clear;
+    V at = mix(mix(V{0.045f, -0.115f, 0.05f}, pill ? V{0.007f, -0.022f, 0.066f} : mix(V{0.007f, -0.016f, 0.054f}, V{0.004f, -0.0055f, 0.041f}, show), in), l.mouth + V{0, 0.0005f, 0.002f}, up);
+    s.end = at;
+    at = mix(at, V{0.045f, -0.115f, 0.045f}, leave) + clearOfFace * clear;
     V ahead = unit(V{-0.1f + 0.25f * show, 0.22f, 1});
     s.shown[Right] = true;
     s.grip[Right] = between(at, ahead, mix(V{-0.45f, 0.85f, 0}, V{-0.75f, 0.45f, 0}, up * (1 - ramp(t, given, given + 0.4f))));
@@ -276,8 +348,9 @@ static void eat(const Look& l, float t, Scene& s) {
     float at = t < first ? bite : std::max(t < 1.95f ? bite : 0, t < second ? again : 1.f);
     V hold{0.008f, -0.011f, 0.049f};
     s.elbow[Right] = {0.075f, -0.2f, 0.07f};
-    V where = mix(mix(V{0.045f, -0.115f, 0.05f}, hold, in), tongue, at);
-    where = mix(where, V{0.045f, -0.115f, 0.045f}, leave) + V{0.01f, 0.036f, 0.016f} * clear;
+    V where = mix(mix(V{0.045f, -0.115f, 0.05f}, hold, in), l.mouth + V{0, 0.0005f, 0.002f}, at);
+    s.end = where;
+    where = mix(where, V{0.045f, -0.115f, 0.045f}, leave) + clearOfFace * clear;
     float left = t < first ? 1.f : 0.62f;
     s.shown[Right] = true;
     Grip& g = s.grip[Right];
@@ -323,35 +396,38 @@ static void opening(Model m, Place body, float t, Scene& s) {
     s.add(BottleCap, cap);
 }
 
-static void drink(const Look& l, float t, Scene& s) {
-    Vessel v = vesselOf(l.model);
-    bool shot = l.model == ShotGlass;
-    float d = v.sealed ? 0.75f : 0, length = clipFor(l).length;
-    float in = ramp(t, 0, 0.75f), reach = shot ? ramp(t, 0.8f, 1.2f) : ramp(t, 0.8f + d, 1.35f + d), away = shot ? ramp(t, 1.75f, 2.15f) : ramp(t, 2.95f + d, 3.55f + d), leave = ramp(t, length - 0.9f, length);
-    float lift = shot ? ramp(t, 1.15f, 1.42f) * (1 - ramp(t, 1.65f, 1.95f)) : track({{1.2f + d, 0}, {1.75f + d, 0.8f}, {2.2f + d, 0.88f}, {2.75f + d, 1}, {3.3f + d, 0}}, t);
-    float level = shot ? mix(l.full, l.left, ramp(t, 1.3f, 1.62f)) : mix(l.full, l.left, clamp01(0.36f * ramp(t, 1.55f + d, 1.85f + d) + 0.34f * ramp(t, 1.95f + d, 2.25f + d) + 0.3f * ramp(t, 2.35f + d, 2.75f + d)));
-    float drops = l.full - l.left;
-    float dry = drops > 0 ? clamp01(level / std::max(l.full, 0.01f)) : 1;
-    float angle = mix(4.f, mix(v.tilt, v.tilt * 0.72f, dry), lift) + (reach * (1 - away)) * 12;
+struct Held { float in = 1, reach = 0, lift = 0, level = 1, leave = 0; };
+
+static Place holdVessel(const Look& l, const Vessel& v, const Held& h, Scene& s) {
+    float dry = l.full > l.left ? clamp01(h.level / std::max(l.full, 0.01f)) : 1;
+    float angle = mix(4.f, mix(v.tilt, v.tilt * 0.72f, dry), h.lift) + h.reach * 12;
     V up{0.02f, std::cos(angle * turnsToRadians), -std::sin(angle * turnsToRadians)}, far{0, std::sin(angle * turnsToRadians), std::cos(angle * turnsToRadians)};
     up = unit(up);
     float tall = v.lip * viewSize;
     V carry = V{0.012f, -0.034f - v.hold * viewSize * 0.8f, l.model == Bottle || l.model == Liquor ? 0.088f : 0.08f};
     V below{0.045f, -0.112f - v.hold * viewSize, 0.055f};
-    V drinkFrom = lips + V{0, 0.0015f, 0.001f};
-    V atMouth = drinkFrom - up * tall + far * (v.rim * viewSize);
-    float held = reach * (1 - away);
-    V base = mix(mix(below, carry, in), atMouth, held);
-    base = mix(base, below, leave);
-    Place body{base, yz(up, mix(V{0.15f, 0, -1}, V{0, 0, -1}, held))};
+    V atMouth = l.mouth - up * tall + far * (v.rim * viewSize);
+    V base = mix(mix(mix(below, carry, h.in), atMouth, h.reach), below, h.leave);
+    s.end = base + up * tall - far * (v.rim * viewSize);
+    Place body{base, yz(up, mix(V{0.15f, 0, -1}, V{0, 0, -1}, h.reach))};
     s.shown[Right] = true;
-    V palm = unit(V{-1, 0, -0.12f});
-    V hold = base + up * (v.hold * viewSize);
-    s.grip[Right] = around(Right, hold, up, palm, v.radius, v.curl, v.thumb);
+    s.grip[Right] = around(Right, base + up * (v.hold * viewSize), up, unit(V{-1, 0, -0.12f}), v.radius, v.curl, v.thumb);
     s.grip[Right].thumbIn = v.thumbIn;
-    s.elbow[Right] = mix(V{0.13f, -0.1f, -0.09f}, V{0.12f, -0.15f, 0}, lift);
+    float tucked = l.model == Can || l.model == Tumbler || l.model == ShotGlass ? clamp01(h.reach * 1.6f) * (1 - h.lift) : 0;
+    s.elbow[Right] = mix(mix(V{0.13f, -0.1f, -0.09f}, V{0.12f, -0.15f, 0}, h.lift), l.model == ShotGlass ? V{0.06f, -0.12f, -0.13f} : V{0.07f, -0.12f, -0.12f}, tucked);
     s.add(l.model, body);
-    if (l.model != Can && level > 0.01f) s.liquid = {true, l.model, body, level * (l.model == Tumbler ? 0.86f : 0.95f), {0, 1, 0}};
+    if (l.model != Can && h.level > 0.01f) s.liquid = {true, l.model, body, h.level * (l.model == Tumbler ? 0.86f : 0.95f), {0, 1, 0}};
+    return body;
+}
+
+static void drink(const Look& l, float t, Scene& s) {
+    Vessel v = vesselOf(l.model);
+    bool shot = l.model == ShotGlass;
+    float d = v.sealed ? 0.75f : 0, length = clipFor(l).length;
+    float reach = shot ? ramp(t, 0.8f, 1.2f) : ramp(t, 0.8f + d, 1.35f + d), away = shot ? ramp(t, 1.75f, 2.15f) : ramp(t, 2.95f + d, 3.55f + d);
+    float lift = shot ? ramp(t, 1.15f, 1.42f) * (1 - ramp(t, 1.65f, 1.95f)) : track({{1.2f + d, 0}, {1.75f + d, 0.8f}, {2.2f + d, 0.88f}, {2.75f + d, 1}, {3.3f + d, 0}}, t);
+    float level = shot ? mix(l.full, l.left, ramp(t, 1.3f, 1.62f)) : mix(l.full, l.left, clamp01(0.36f * ramp(t, 1.55f + d, 1.85f + d) + 0.34f * ramp(t, 1.95f + d, 2.25f + d) + 0.3f * ramp(t, 2.35f + d, 2.75f + d)));
+    Place body = holdVessel(l, v, {ramp(t, 0, 0.75f), reach * (1 - away), lift, level, ramp(t, length - 0.9f, length)}, s);
     if (v.sealed) opening(l.model, body, t, s);
     float burn = l.model == ShotGlass || l.model == Liquor ? 1.f : 0.25f, end = shot ? 1.9f : 3.2f + d;
     float wince = burn * pulse(t, end - 0.05f, end + 0.2f, end + 1.1f);
@@ -359,17 +435,78 @@ static void drink(const Look& l, float t, Scene& s) {
     if (!shot) s.view.x += -0.8f * lift * std::sin(t * 9);
 }
 
-Scene sceneAt(const Look& look, float t) {
+static void wipeMouth(V mouth, float t, float from, Scene& s) {
+    float close = during(t, from, from + 0.3f, from + 0.55f, from + 0.85f), across = ramp(t, from + 0.25f, from + 0.6f);
+    if (close <= 0.001f) return;
+    V at = mix(V{-0.055f, -0.13f, 0.045f}, mouth + V{mix(0.006f, -0.010f, across), -0.004f, 0.012f}, close);
+    s.shown[Left] = true;
+    s.elbow[Left] = {-0.11f, -0.15f, 0.03f};
+    s.grip[Left] = {at, yz(unit(V{0.88f, 0.42f, 0.1f}), V{0, -0.15f, 1}), 34, 16, 0, 0};
+}
+
+static void coughInHand(V mouth, float t, int coughs, Scene& s) {
+    float last = coughAt(coughs - 1), close = during(t, 0.2f, 0.5f, last + 0.25f, last + 0.6f);
+    float jolt = 0;
+    for (int i = 0; i < coughs; i++) jolt += pulse(t, coughAt(i) - 0.02f, coughAt(i) + 0.06f, coughAt(i) + 0.32f);
+    V at = mix(V{-0.05f, -0.13f, 0.045f}, mouth + V{-0.003f, -0.004f - 0.002f * jolt, 0.015f}, close);
+    s.shown[Left] = close > 0.001f;
+    s.elbow[Left] = {-0.10f, -0.15f, 0.04f};
+    s.grip[Left] = {at, yz(unit(V{0.62f, 0.78f, 0}), V{0, 0.05f, -1}), 98, 52, 0, 0};
+    s.view = s.view + V{5.5f * jolt, 0.9f * jolt * std::sin(t * 31), 1.5f * jolt * std::sin(t * 27)};
+}
+
+int coughsOf(float burn) { return burn < 0.36f ? 0 : burn < 0.62f ? 1 : burn < 0.9f ? 2 : 3; }
+
+static void reaction(V mouth, const Swig& w, Scene& s) {
+    float t = w.after;
+    if (w.taste == Taste::Beer) {
+        wipeMouth(mouth, t, 0.15f, s);
+        s.view = s.view + V{-2 * pulse(t, 0, 0.3f, 1.0f), 0, 0};
+        return;
+    }
+    if (w.taste == Taste::Wine) {
+        s.view = s.view + V{-3.5f * pulse(t, 0, 0.6f, 1.5f), 1.2f * std::sin(t * 2.4f) * pulse(t, 0, 0.7f, 1.5f), 1.5f * pulse(t, 0.1f, 0.7f, 1.5f)};
+        return;
+    }
+    float wince = std::min(w.burn, 1.2f) * pulse(t, 0, 0.16f, 0.75f);
+    s.view = s.view + V{4.5f * wince, 3.2f * wince * std::sin(t * 27), wince * (3 + 2 * std::sin(t * 23))};
+    int coughs = coughsOf(w.burn);
+    if (coughs) coughInHand(mouth, t, coughs, s);
+    float after = coughs ? coughAt(coughs - 1) + 0.6f : 0.45f;
+    if (t > after) wipeMouth(mouth, t, after, s);
+    if (w.burn <= 0.75f) return;
+    float loose = during(t, after - 0.4f, after + 0.1f, after + 0.7f, after + 1.4f) * (w.burn - 0.35f);
+    s.view = s.view + V{2.2f * loose * std::sin(t * 3.1f), 4 * loose * std::sin(t * 2.3f + 1), 6.5f * loose * std::sin(t * 2.7f)};
+}
+
+Scene swigAt(const Look& look, const Swig& w) {
     Scene s;
     s.elbow[Left] = restElbow[Left], s.elbow[Right] = restElbow[Right];
-    s.mouth = lips;
+    s.mouth = look.mouth + V{0, 0.002f, 0.014f};
+    float lift = ramp(w.raise, 0.45f, 1) * (0.88f + 0.12f * w.gulp);
+    Look l = look;
+    l.full = 1, l.left = 0;
+    Place body = holdVessel(l, vesselOf(l.model), {ramp(w.taken, 0, 0.35f), ramp(w.raise, 0, 0.8f), lift, w.level, w.leave}, s);
+    if (w.sealed) opening(l.model, body, w.taken, s);
+    else if (l.model == Can) s.add(CanTab, body * Place{{0, 0.0289f, 0.0006f}, {}});
+    float tip = l.model == ShotGlass ? 17.f : 9 + 7 * (1 - w.level);
+    s.view = {-tip * lift - 1.2f * w.gulp, 0, 0};
+    if (w.after >= 0) reaction(look.mouth, w, s);
+    return s;
+}
+
+Scene sceneAt(const Look& look, float t) {
+    if (treat::shows(look.model)) return treat::sceneAt(look, t);
+    Scene s;
+    s.elbow[Left] = restElbow[Left], s.elbow[Right] = restElbow[Right];
+    s.mouth = look.mouth + V{0, 0.002f, 0.014f};
     Clip clip = clipFor(look);
     t = std::clamp(t, 0.f, clip.length);
     switch (look.way) {
-    case Way::Joint: joint(t, s); break;
-    case Way::Snort: snort(t, s); break;
+    case Way::Joint: joint(look.mouth, t, s); break;
+    case Way::Snort: snort(look.mouth, t, s); break;
     case Way::Vape: vape(look, t, s); break;
-    case Way::Pipe: pipe(t, s); break;
+    case Way::Pipe: pipe(look.mouth, t, s); break;
     case Way::Blotter:
     case Way::Swallow: placeOnTongue(look, t, s); break;
     case Way::Eat: eat(look, t, s); break;

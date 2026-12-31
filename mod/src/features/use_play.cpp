@@ -3,7 +3,7 @@
 namespace use {
 using substances::Kind;
 using substances::Way;
-static constexpr float lowerTime = 0.28f, longestStep = 0.1f;
+static constexpr float lowerTime = 0.28f, longestStep = 0.1f, rushSpeed = 8;
 
 bool Play::start(const Look& look) {
     if (active() || !supported(look.way)) return false;
@@ -21,15 +21,23 @@ Beat Play::step(float dt) {
         beat.ended = down >= 1;
     } else {
         float before = clock;
-        clock += dt;
+        bool quick = rushing && clock < clip.ready;
+        clock = quick ? std::min(clock + dt * rushSpeed, clip.ready) : clock + dt;
         for (int i = 0; i < clip.cueCount; i++)
-            if (before < clip.cues[i].at && clock >= clip.cues[i].at) beat.sounds[beat.soundCount++] = clip.cues[i].sound;
+            if (!quick && before < clip.cues[i].at && clock >= clip.cues[i].at) beat.sounds[beat.soundCount++] = clip.cues[i].sound;
         beat.hit = !done && clock >= clip.hit;
         done |= beat.hit;
         beat.ended = clock >= clip.length;
     }
     if (beat.ended) stop();
     return beat;
+}
+
+bool Play::rush() { return preparing() && (rushing = true); }
+
+float Play::untilHit() const {
+    float ahead = rushing ? std::max(0.f, clip.ready - clock) : 0;
+    return ahead / rushSpeed + std::max(0.f, clip.hit - clock - ahead);
 }
 
 void Play::cancel() {

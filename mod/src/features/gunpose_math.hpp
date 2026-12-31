@@ -1,10 +1,8 @@
 #pragma once
 #include "gunplay_math.hpp"
-#include "gunpose_data.hpp"
+#include "gunpose_act.hpp"
 
 namespace gunpose {
-using feel::Pose;
-
 inline Joint operator*(const Joint& a, const Joint& b) { return {a.at + feel::turn(a.turn, b.at), feel::unit(a.turn * b.turn)}; }
 inline Joint inverse(const Joint& a) {
     Q back = feel::inverse(a.turn);
@@ -28,27 +26,6 @@ inline Q between(V a, V b) {
     return feel::unit(Q{c.x, c.y, c.z, 1 + d});
 }
 inline V stretch(V p, V s) { return {p.x * s.x, p.y * s.y, p.z * s.z}; }
-
-inline float bump(float t, float from, float to) {
-    float x = (t - from) / (to - from);
-    return x <= 0 || x >= 1 ? 0 : std::sin(x * 3.14159f);
-}
-inline float span(float t, float from, float to) { return feel::smooth((t - from) / (to - from)); }
-
-inline float boltBack(bool manual, float sinceFire, float reload, float length) {
-    float back = manual ? bump(sinceFire, 0.3f, 0.95f) * 0.075f : bump(sinceFire, 0, 0.085f) * 0.06f;
-    return reload < 0 ? back : std::max(back, bump(reload, length * 0.78f, length * 0.98f) * 0.075f);
-}
-inline float magazineOut(float reload, float length) {
-    if (reload < 0) return 0;
-    float t = reload / std::max(length, 0.1f);
-    return span(t, 0.2f, 0.36f) * (1 - span(t, 0.46f, 0.64f));
-}
-inline float handOnMagazine(float reload, float length) {
-    if (reload < 0) return 0;
-    float t = reload / std::max(length, 0.1f);
-    return span(t, 0.02f, 0.18f) * (1 - span(t, 0.68f, 0.82f));
-}
 
 struct Fit {
     Hold hold;
@@ -81,15 +58,9 @@ struct Wish {
     float ads = 0, sprint = 0, reload = 0;
     Pose extra;
     V tweak;
-    bool useGameLeft = false;
-    float gameLeft = 0, magazine = 0, magazineOut = 0, pump = 0;
-    Joint gameHand;
+    Clock clock;
 };
 
-inline V magazineShift(const Hold& hold, float out) {
-    V along = hold.magLow - hold.magTop;
-    return along * (0.3f * out / std::max(feel::size(along), 1e-4f));
-}
 inline V sightAt(const Fit& f) { return stretch({0, f.hold.sight, f.hold.sightRear}, f.scale); }
 
 inline Joint aimed(const Fit& f, V tweak) {
@@ -98,9 +69,16 @@ inline Joint aimed(const Fit& f, V tweak) {
     return {V{0, -sight.y, depth - sight.z} + tweak, {}};
 }
 
+constexpr float converge = 25;
+
+inline Q towardsMiddle(const Fit& f, V hip, float roll) {
+    float ahead = converge * f.scale.z, up = hip.y + (f.hold.sight - f.hold.gripTop.y) * f.scale.y;
+    return feel::euler({std::atan2(up, ahead) * feel::degrees, -std::atan2(hip.x, ahead) * feel::degrees, roll});
+}
+
 inline Joint lowered(const Fit& f) {
     const Stance& s = stances[f.hold.stance];
-    Q turn = feel::euler(s.hipTurn);
+    Q turn = towardsMiddle(f, s.hip, s.hipRoll);
     return {s.hip - feel::turn(turn, stretch(f.hold.gripTop, f.scale)), turn};
 }
 
@@ -118,7 +96,9 @@ inline Joint gunAt(const Fit& f, const Wish& w) {
     Joint base = mix(lowered(f), aimed(f, w.tweak), raised);
     base.at = base.at + V{0, -0.006f, 0} * (raised * (1 - raised) * 4 * 0.5f);
     base.at.z += 0.003f * raised;
-    Pose p = Pose{{extra.move.x, extra.move.y, extra.move.z - back}, extra.turn} + Pose{s.runMove, s.runTurn} * (w.sprint * (1 - raised)) + Pose{s.reloadMove, s.reloadTurn} * (w.reload * (1 - 0.6f * raised));
+    Pose p = Pose{{extra.move.x, extra.move.y, extra.move.z - back}, extra.turn} + Pose{s.runMove, s.runTurn} * (w.sprint * (1 - raised)) + tiltOf(f.hold, s, w.clock) * (w.reload * (1 - 0.6f * raised));
+    p = p + jolt(f.hold, w.clock) * (1 - 0.7f * raised) + carried(f.hold, w.clock);
+    if (w.clock.inspect >= 0) p = p + posed(lookOf(f.hold, w.clock.look), w.clock.inspect) * (w.clock.calm * (1 - raised));
     V pivot = base.at + feel::turn(base.turn, stretch(f.hold.gripTop, f.scale));
     Joint gun = around(pivot, feel::euler(p.turn), p.move) * base;
     float butt = std::min((gun.at + feel::turn(gun.turn, stretch({0, f.hold.sight, f.hold.rear}, f.scale))).z, (gun.at + feel::turn(gun.turn, stretch({0, f.hold.gripLow.y, f.hold.rear}, f.scale))).z);
@@ -127,31 +107,166 @@ inline Joint gunAt(const Fit& f, const Wish& w) {
     return gun;
 }
 
-inline Joint leftOnGun(const Fit& f, const Wish& w) {
-    Joint left = f.left;
-    left.at.z -= w.pump * f.scale.z;
-    if (w.magazine > 0) {
-        const Grip& pump = grips[Wrist];
-        V palm = stretch(pump.palm, pump.scale);
-        Joint hand{pump.left.at - palm + stretch(f.hold.magLow + magazineShift(f.hold, w.magazineOut), f.scale), pump.left.turn};
-        left = mix(left, hand, w.magazine);
-    }
-    if (w.useGameLeft && w.gameLeft > 0) left = mix(left, f.donorToOurs * w.gameHand, w.gameLeft);
-    return left;
+inline Q facing(V fingers, V palm) {
+    V y = unit(fingers), z = unit(palm - y * dot(palm, y)), x = cross(y, z);
+    float t = x.x + y.y + z.z;
+    if (t > 0) return feel::unit(Q{y.z - z.y, z.x - x.z, x.y - y.x, 1 + t});
+    if (x.x > y.y && x.x > z.z) return feel::unit(Q{1 + x.x - y.y - z.z, y.x + x.y, z.x + x.z, y.z - z.y});
+    if (y.y > z.z) return feel::unit(Q{y.x + x.y, 1 + y.y - x.x - z.z, z.y + y.z, z.x - x.z});
+    return feel::unit(Q{z.x + x.z, z.y + y.z, 1 + z.z - x.x - y.y, x.y - y.x});
 }
+inline Joint grasp(V point, V fingers, V palm, V inHand) {
+    Q turn = facing(fingers, palm);
+    return {point - feel::turn(turn, inHand), turn};
+}
+constexpr V leftGrasp{0.004f, 0.0165f, 0.0085f}, leftPinch{0.005f, 0.021f, 0.009f}, rightGrasp{-0.003f, 0.018f, 0.0095f};
+constexpr V flipPivot{-0.0079f, 0.019f, 0};
+constexpr float flipOpen = 75, leverOpen = -49, breakOpenTurn = 32;
+
+inline V swung(V point, V pivot, Q turn) { return pivot + feel::turn(turn, point - pivot); }
+
+inline Joint hinged(const Fit& f, const Joint& hand, float degrees) {
+    return around(stretch(f.hold.hinge, f.scale), feel::euler({degrees, 0, 0}), {}) * hand;
+}
+
+inline Joint leftAt(const Fit& f, Spot spot, const Parts& p, const Clock& c, const Joint& gun) {
+    const Hold& h = f.hold;
+    if (spot == Rest) {
+        Joint rest = f.left;
+        if (h.work == PumpSlide) rest.at.z -= p.bolt * f.scale.z;
+        return h.feed == Break ? hinged(f, rest, breakOpenTurn * p.hinge) : rest;
+    }
+    if (spot == Away) return inverse(gun) * Joint{{-0.050f, -0.105f, 0.050f}, grips[Wrist].left.turn};
+    if (spot == Pouch) return inverse(gun) * Joint{{-0.034f, -0.086f, 0.062f}, grips[Wrist].left.turn};
+    if (spot == Mag) {
+        V palm = stretch(grips[Wrist].palm, grips[Wrist].scale);
+        return Joint{stretch(h.magLow + p.magazine, f.scale), feel::euler(p.magazineTurn)} * Joint{grips[Wrist].left.at - palm, grips[Wrist].left.turn};
+    }
+    if (spot == Handle) {
+        V at = stretch(h.handle - V{0, 0, p.slide}, f.scale);
+        return h.work == SlideSide ? grasp(at, {0.35f, 0.25f, 0.9f}, {0.9f, -0.35f, -0.2f}, leftGrasp) : grasp(at, {0.9f, 0.1f, 0.35f}, {0.1f, -1, 0.1f}, leftGrasp);
+    }
+    if (h.feed == Cylinder) {
+        Q turn = feel::euler({0, 0, flipOpen * c.flip});
+        V middle = swung({0.0015f, 0.042f, 0}, flipPivot, turn);
+        if (spot == Crane) return grasp(stretch(middle + feel::turn(turn, {-0.02f, 0, 0}), f.scale), {0.3f, 0.45f, 0.8f}, {0.85f, -0.4f, 0}, leftGrasp);
+        float back = spot == PortIn ? -0.05f : spot == Port ? -0.085f : -0.16f;
+        V aside = spot == Near ? V{-0.05f, -0.07f, 0} : V{};
+        return grasp(stretch(V{middle.x, middle.y, back} + aside, f.scale), {0.35f, 0.2f, 0.9f}, {0.75f, -0.65f, 0}, leftPinch);
+    }
+    if (h.feed == Break) {
+        V at = h.port + V{0, 0, spot == PortIn ? -0.005f : -0.06f};
+        return hinged(f, grasp(stretch(at, f.scale), {0.45f, -0.1f, 0.9f}, {0.4f, -0.9f, 0}, leftPinch), breakOpenTurn * p.hinge);
+    }
+    if (spot == Port || spot == PortIn) {
+        V at = h.port + (spot == Port ? V{-0.01f, -0.05f, -0.03f} : V{});
+        return grasp(stretch(at, f.scale), {0.45f, 0.3f, 0.85f}, {0.15f, 1, -0.3f}, leftPinch);
+    }
+    return f.left;
+}
+
+inline Joint rightAt(const Fit& f, Spot spot, const Parts& p) {
+    if (spot == Handle) return grasp(stretch(f.hold.handle - V{0, 0, p.bolt}, f.scale), {-0.45f, 0.35f, 0.85f}, {-0.85f, 0.1f, -0.5f}, rightGrasp);
+    return f.hold.work == LeverRight ? hinged(f, f.right, leverOpen * p.lever) : f.right;
+}
+
+inline Joint blended(const Joint& a, const Joint& b, const Move& m, V bow) {
+    if (m.from == m.to) return a;
+    Joint j = mix(a, b, m.mix);
+    j.at = j.at + bow * (4 * m.mix * (1 - m.mix));
+    return j;
+}
+
+constexpr V leftBow{-0.024f, 0.006f, 0}, leftBowUnder{-0.03f, -0.02f, 0}, rightBow{0.045f, 0, 0}, rightBowBack{0.04f, -0.024f, -0.02f};
+constexpr V leftLetGo{-0.02f, -0.003f, 0}, rightLetGo{0.012f, -0.006f, 0};
+
+inline Joint leftBy(const Fit& f, const Clock& c, const Parts& p, const Joint& gun) {
+    Move m = leftMove(f.hold, c);
+    bool over = (m.from == Handle || m.to == Handle) && m.from != m.to;
+    return blended(leftAt(f, m.from, p, c, gun), leftAt(f, m.to, p, c, gun), m, !over ? V{-0.005f, -0.004f, 0} : f.hold.under ? leftBowUnder : leftBow);
+}
+
+inline Joint rightBy(const Fit& f, const Clock& c, const Parts& p) {
+    Move m = rightMove(f.hold, c);
+    return blended(rightAt(f, m.from, p), rightAt(f, m.to, p), m, f.hold.cycle > 0 ? rightBowBack : rightBow);
+}
+
+inline Clock plain(Clock c) { return c.inspect = -1, c; }
+inline bool fading(const Clock& c) { return c.inspect >= 0 && c.calm < 1; }
+
+inline Joint faded(const Joint& rest, const Joint& hand, float calm, V bow) {
+    Joint j = mix(rest, hand, calm);
+    float apart = std::min(feel::size(rest.at - hand.at) / 0.02f, 1.f);
+    j.at = j.at + bow * (4 * calm * (1 - calm) * apart);
+    return j;
+}
+
+inline Joint leftOnGun(const Fit& f, const Wish& w, const Parts& p, const Joint& gun) {
+    Joint hand = leftBy(f, w.clock, p, gun);
+    return fading(w.clock) ? faded(leftBy(f, plain(w.clock), p, gun), hand, w.clock.calm, leftLetGo) : hand;
+}
+
+inline Joint rightOnGun(const Fit& f, const Wish& w, const Parts& p) {
+    Joint hand = rightBy(f, w.clock, p);
+    return fading(w.clock) ? faded(rightBy(f, plain(w.clock), p), hand, w.clock.calm, rightLetGo) : hand;
+}
+
+inline float offRest(const Move& m) { return (m.from == Rest ? 0 : 1 - m.mix) + (m.to == Rest ? 0 : m.mix); }
 
 struct Arm { V shoulder; Q upper, fore, hand; };
 
 inline Q follow(Q base, V along) { return feel::unit(between(feel::turn(base, {0, 1, 0}), along) * base); }
 
-inline Arm reach(V shoulder, const Joint& hand, V bend, Q restFore, float upper, float fore) {
+struct Elbows {
+    V out[2];
+    bool known = false;
+    float dt = 0;
+};
+
+inline V eased(V out, V before, V line, float dt) {
+    V flat = before - line * dot(before, line);
+    if (feel::size(flat) < 0.05f) return out;
+    flat = unit(flat);
+    float along = std::clamp(dot(flat, out), -1.f, 1.f), turn = std::acos(along) * (1 - std::exp(-9 * dt));
+    V side = out - flat * along;
+    if (feel::size(side) < 1e-4f) side = cross(line, flat) * (along < 0 ? 1.f : 0.f);
+    return feel::size(side) < 1e-6f ? out : unit(flat * std::cos(turn) + unit(side) * std::sin(turn));
+}
+
+inline float strain(V elbow, const Joint& hand, V fingers) {
+    float bent = std::acos(std::clamp(dot(fingers, unit(hand.at - elbow)), -1.f, 1.f)), cost = bent * bent;
+    for (int i = 0; i < 4; i++) {
+        V p = feel::mix(elbow, hand.at, i * 0.22f);
+        float close = std::max(0.f, 0.048f - feel::size(p)) / 0.01f, high = p.z > 0 ? std::max(0.f, p.y + 0.024f) / 0.01f : 0;
+        cost += 2 * close * close + 0.6f * high * high;
+    }
+    return cost;
+}
+
+inline V easiest(V shoulder, V line, float along, float high, const Joint& hand, V bend) {
+    constexpr int steps = 40;
+    V down = unit(bend - line * dot(bend, line)), side = cross(line, down), fingers = feel::turn(hand.turn, {0, 1, 0});
+    auto at = [&](float i) { return down * std::cos(i * 6.2831853f / steps) + side * std::sin(i * 6.2831853f / steps); };
+    auto cost = [&](int i) { return strain(shoulder + line * along + at(float(i)) * high, hand, fingers) + 0.35f * (1 - std::cos(i * 6.2831853f / steps)); };
+    int best = 0;
+    float least = cost(0);
+    for (int i = 1; i < steps; i++)
+        if (float c = cost(i); c < least) least = c, best = i;
+    float before = cost(best - 1), after = cost(best + 1), curve = before - 2 * least + after;
+    return at(best + (curve > 1e-6f ? std::clamp((before - after) / (2 * curve), -0.5f, 0.5f) : 0));
+}
+
+inline Arm reach(V shoulder, const Joint& hand, V bend, Q restFore, float upper, float fore, Elbows* elbows = nullptr, int side = 0) {
     Arm arm;
     V to = hand.at - shoulder;
     float apart = feel::size(to), most = (upper + fore) * 0.96f;
     if (apart > most) shoulder = shoulder + unit(to) * (apart - most), to = hand.at - shoulder, apart = most;
-    V line = unit(to), out = unit(bend - line * dot(bend, line));
+    V line = unit(to);
     float along = (upper * upper - fore * fore + apart * apart) / (2 * std::max(apart, 1e-4f));
     float high = std::sqrt(std::max(upper * upper - along * along, 0.f));
+    V out = easiest(shoulder, line, along, high, hand, bend);
+    if (elbows && elbows->known) out = eased(out, elbows->out[side], line, elbows->dt);
+    if (elbows) elbows->out[side] = out;
     V elbow = shoulder + line * along + out * high;
     arm.shoulder = shoulder;
     arm.hand = hand.turn;
@@ -160,16 +275,48 @@ inline Arm reach(V shoulder, const Joint& hand, V bend, Q restFore, float upper,
     return arm;
 }
 
-struct Result { Joint gun, gunInHand; Arm right, left; };
+struct Result {
+    Joint gun, gunInHand, leftHand, rightHand;
+    Arm right, left;
+    Parts parts;
+    float leftOff = 0, rightOff = 0;
+};
 
-inline Result solve(const Fit& f, const Wish& w, float upper, float fore) {
+inline Result solve(const Fit& f, const Wish& wish, float upper, float fore, const Joint* leftNow = nullptr, const Joint* rightNow = nullptr, Elbows* elbows = nullptr) {
+    Wish w = wish;
+    w.clock = unrolled(f.hold, wish.clock);
     const Stance& s = stances[f.hold.stance];
     Result r;
+    r.parts = partsAt(f.hold, w.clock);
+    w.clock.flip = std::max(w.clock.flip, r.parts.flip);
     r.gun = gunAt(f, w);
-    r.gunInHand = inverse(f.right);
+    r.rightHand = rightNow ? *rightNow : rightOnGun(f, w, r.parts);
+    r.leftHand = leftNow ? *leftNow : leftOnGun(f, w, r.parts, r.gun);
+    r.gunInHand = inverse(r.rightHand);
+    r.leftOff = offRest(leftMove(f.hold, w.clock)), r.rightOff = offRest(rightMove(f.hold, w.clock));
+    if (fading(w.clock)) {
+        float left = offRest(leftMove(f.hold, plain(w.clock))), right = offRest(rightMove(f.hold, plain(w.clock)));
+        r.leftOff = left + (r.leftOff - left) * w.clock.calm, r.rightOff = right + (r.rightOff - right) * w.clock.calm;
+    }
     float raised = feel::smooth(w.ads);
-    r.right = reach(feel::mix(s.rightShoulder, s.rightShoulderAim, raised), r.gun * f.right, {0.8f, -0.75f, -0.5f}, restForeRight, upper, fore);
-    r.left = reach(feel::mix(s.leftShoulder, s.leftShoulderAim, raised), r.gun * leftOnGun(f, w), {-0.6f, -0.9f, -0.1f}, restForeLeft, upper, fore);
+    r.right = reach(feel::mix(s.rightShoulder, s.rightShoulderAim, raised), r.gun * r.rightHand, {0.8f, -0.75f, -0.5f}, restForeRight, upper, fore, elbows, 0);
+    r.left = reach(feel::mix(s.leftShoulder, s.leftShoulderAim, raised), r.gun * r.leftHand, {-0.6f, -0.9f, -0.1f}, restForeLeft, upper, fore, elbows, 1);
+    if (elbows) elbows->known = true;
     return r;
 }
+
+struct Settle {
+    Joint last, from;
+    float left = 0;
+    bool known = false;
+    Joint step(const Joint& target, float dt) {
+        float jump = known ? feel::size(target.at - last.at) : 0;
+        if (jump > 0.004f + 0.9f * dt) from = last, left = settleTime;
+        left = std::max(left - dt, 0.f);
+        last = left > 0 ? mix(target, from, feel::smooth(left / settleTime)) : target;
+        known = true;
+        return last;
+    }
+    static constexpr float settleTime = 0.14f;
+};
 }

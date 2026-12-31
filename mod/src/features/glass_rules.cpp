@@ -18,24 +18,44 @@ bool meets(const Flat& flat, const Pose& pose, bool both, Vec3 start, Vec3 way, 
     return true;
 }
 
-bool strain(Site& site, cut::P at, float strength) {
+float toughness(const Site& site) {
+    float plain = std::clamp(0.55f + 0.6f * std::sqrt(std::max(cut::area(site.flat.rim), 0.f)), 0.6f, 2.2f);
+    if (site.make == cut::Make::Tempered) return std::min(plain * 0.6f, 0.75f);
+    return site.make == cut::Make::Laminated ? plain * 2.4f : plain;
+}
+
+bool strain(Site& site, cut::P at, float strength, bool shot) {
     if (site.state == Broken || strength <= 0 || !(site.pane->flags & Breakable)) return false;
-    State was = site.state;
+    Hole hole{cut::settle(site.flat.rim, at), 0, 0, shot};
+    squeeze(site.flat.rim, hole.at, hole.x, hole.y);
+    if (shot && site.make == cut::Make::Tempered) strength *= 2;
+    for (auto& old : site.holes)
+        if (cut::length(old.at - hole.at) < 0.22f) {
+            strength *= 1.35f;
+            break;
+        }
     site.strain += strength;
-    site.state = site.strain >= 1 ? Broken : Cracked;
-    if (site.state == was) return false;
-    site.hit = cut::settle(site.flat.rim, at);
+    bool broken = site.strain >= toughness(site);
+    if (!broken && site.holes.size() >= mostHoles) return false;
+    if (site.holes.size() >= mostHoles) site.holes.pop_back();
+    site.holes.push_back(hole);
+    site.state = broken ? Broken : Cracked;
+    site.hit = hole.at;
     return true;
 }
 
-float bulletStrength(float damage) { return damage >= 55 ? 1.f : 0.55f; }
-float swingStrength(float damage, bool blunt) { return std::min(0.3f + damage / 70 + (blunt ? 0.15f : 0.f), 1.5f); }
+bool sameHoles(const std::vector<Hole>& a, const std::vector<Hole>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto& x, auto& y) { return x.x == y.x && x.y == y.y && x.shot == y.shot; });
+}
+
+float bulletStrength(float damage) { return std::clamp(damage / 75, 0.3f, 1.6f); }
+float swingStrength(float damage, bool blunt) { return std::min(0.38f + damage / 58 + (blunt ? 0.25f : 0.f), 1.8f); }
 float fistStrength(float power) { return 0.25f + 0.45f * std::clamp(power, 0.f, 1.f); }
 
 float bumpStrength(float mass, float speed) {
     if (speed < 3.5f) return 0;
     float push = mass * speed;
-    return push > 8 ? 1.2f : push > 1 ? 0.55f : 0;
+    return push > 60 ? 6.f : push > 8 ? 1.6f : push > 1 ? 0.55f : 0;
 }
 
 static constexpr char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

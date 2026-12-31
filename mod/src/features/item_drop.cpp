@@ -61,11 +61,12 @@ static bool hostHasDrops() {
     return lobby && lobbyData(lobby, markKey) == "1";
 }
 
-static std::string unavailable() {
+static std::string unavailable(bool many = false) {
     if (!state.ready || !state.saves) return "Items cannot be dropped in this world.";
     if (state.turn.host) return state.ground.full() ? "There are too many things on the ground." : "";
     if (!hostHasDrops()) return "The host does not have item dropping.";
-    return state.ground.full() || state.asks.size() >= 8 ? "Wait a moment before dropping more." : "";
+    bool full = (int)(state.ground.all.size() + state.asks.size()) >= dropCap || (!many && state.asks.size() >= 8);
+    return full ? "Wait a moment before dropping more." : "";
 }
 
 static int interactionMask() {
@@ -269,12 +270,19 @@ static void spot(Drop& drop) {
     drop.yaw = std::atan2(look.x, look.z) * 57.29578f;
 }
 
-std::string place(Object* item) {
-    if (std::string why = unavailable(); !why.empty()) return why;
-    Drop drop;
+static void around(Drop& drop, int number) {
+    Vec3 body = il::value(il::call(state.turn.player, "get_PlayerBasePosition"), Vec3{}) + Vec3{0, 0.9f, 0};
+    float angle = number * 2.39996f, reach = 0.35f + 0.035f * (number % dropCap);
+    Vec3 to = body + Vec3{std::sin(angle) * reach, 0, std::cos(angle) * reach};
+    int playerLayer = il::value(il::call(objectOf(state.turn.player), "get_layer"), 0), mask = ~(1 << playerLayer), ignoreTriggers = 1;
+    if (il::value(il::callStatic(unity("Physics"), "Linecast", {&body, &to, &mask, &ignoreTriggers}, "Vector3"), false)) to = body;
+    drop.at[0] = to.x, drop.at[1] = to.y, drop.at[2] = to.z;
+    drop.yaw = angle * 57.29578f;
+}
+
+static std::string put(Object* item, Drop& drop) {
     drop.item = itemText(item);
     if (drop.item.empty() || !objectOf(il::call(item, "get_StoredItemPrefab"))) return "That item cannot be dropped.";
-    spot(drop);
     if (!decodeDrop(encodeDrop(drop))) return "That item cannot be dropped.";
     state.moved = true;
     if (!state.turn.host) {
@@ -288,6 +296,23 @@ std::string place(Object* item) {
     logf("drops: dropped %s, %d on the ground", idOf(item).c_str(), (int)state.ground.all.size());
     return "";
 }
+
+std::string place(Object* item) {
+    if (std::string why = unavailable(); !why.empty()) return why;
+    Drop drop;
+    spot(drop);
+    return put(item, drop);
+}
+
+std::string spill(Object* item, int number) {
+    if (std::string why = unavailable(true); !why.empty()) return why;
+    if (!il::alive(state.turn.player)) return "Items cannot be dropped right now.";
+    Drop drop;
+    around(drop, number);
+    return put(item, drop);
+}
+
+std::vector<std::string> forfeit() { return std::exchange(state.owed, {}); }
 
 static void takeHere(unsigned id, Object* item) {
     if (std::string problem = state.turn.give(item); !problem.empty()) return tell(problem);

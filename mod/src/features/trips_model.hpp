@@ -47,6 +47,6 @@ public:
 
 private:
     std::vector<Hit> hits;
-    float gut = 0, blood = 0, worst = 0, ache = 0, blackout = 0, blackRest = 0, clock = 0;
+    float gut = 0, rush = 0, blood = 0, worst = 0, ache = 0, blackout = 0, blackRest = 0, clock = 0;
 };
 }

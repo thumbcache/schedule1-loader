@@ -47,4 +47,5 @@ Object* prepared(Object* anchor, const std::string& wanted, bool* any = nullptr)
 std::string iconOf(const Look& look);
 
 void hookHarvest();
+Object* grow(const std::string& strainId);
 }

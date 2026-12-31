@@ -1,4 +1,6 @@
 #include "gunplay.hpp"
+#include "ballistics.hpp"
+#include "game.hpp"
 #include "style.hpp"
 #include "servers.hpp"
 #include "common.hpp"
@@ -63,7 +65,7 @@ template <class F> static void entries(F&& each) {
     each("aim_zoom", opt.zoom), each("shake", opt.shake), each("hit_markers", opt.marks);
     each("crosshair_style", opt.crossStyle), each("crosshair_size", opt.crossSize);
     each("automatic", opt.automatic), each("hip_fire", opt.hip), each("inspect_key", opt.inspect);
-    each("flip_recoil_up", opt.flipUp), each("flip_recoil_side", opt.flipSide);
+    each("flip_recoil_up", opt.flipUp), each("flip_recoil_side", opt.flipSide), each("bullet_drop", opt.drop);
 }
 
 void loadOptions() {
@@ -109,22 +111,22 @@ struct Reticle {
     float gap = 0, alpha = 0;
 };
 
-static void drawCross(ImDrawList* d, Reticle& r, const View& v, int style, ImVec2 c, float unit, float dt) {
+static void drawCross(ImDrawList* d, Reticle& r, const View& v, int style, ImVec2 c, float unit, float dt, float height) {
     if (!v.cross || style >= CrossGame) {
         r = {};
         return;
     }
-    float grow = std::min(v.move * 3 + v.kick * 0.6f, 6.f);
-    r.gap = feel::toward(r.gap, grow, 16, dt);
+    r.gap = feel::toward(r.gap, std::min(feel::gapOf(v.spread, game::status().verticalFov, height), height * 0.3f), 30, dt);
     r.alpha = feel::toward(r.alpha, 0.9f * v.fade, 16, dt);
     if (r.alpha < 0.02f) return;
     if (style == CrossDot) {
-        float radius = std::max(1.5f, (2.2f + r.gap * 0.15f) * unit);
+        float radius = std::max(1.5f, 2.2f * unit);
+        if (r.gap > radius * 3) d->AddCircle(c, r.gap, IM_COL32(255, 255, 255, int(90 * r.alpha)), 0, std::max(1.f, unit));
         d->AddCircleFilled(c, radius + 1, IM_COL32(0, 0, 0, int(150 * r.alpha)));
         d->AddCircleFilled(c, radius, IM_COL32(255, 255, 255, int(255 * r.alpha)));
         return;
     }
-    float half = std::max(1.f, std::round(unit)), length = std::max(3.f, std::round(5 * unit)), gap = std::round((3 + r.gap) * unit);
+    float half = std::max(1.f, std::round(unit)), length = std::max(3.f, std::round(5 * unit)), gap = std::round(std::max(3 * unit, r.gap));
     for (float side : {-1.f, 1.f}) {
         float from = side * gap, to = side * (gap + length);
         block(d, {c.x + std::min(from, to), c.y - half}, {c.x + std::max(from, to), c.y + half}, r.alpha);
@@ -187,6 +189,7 @@ void drawSettings() {
         slide("Camera shake", opt.shake, 2, "%.2f");
         slide("Aim zoom", opt.zoom, 35, "%.0f\xC2\xB0");
         tick("Hip fire", opt.hip);
+        tick("Bullets drop over distance", opt.drop);
         tick("Automatic fire", opt.automatic);
         int style = opt.crossStyle;
         if (ui::gameDropdown("Crosshair", {"Dot", "Small cross", "Game's own", "Off"}, style)) opt.crossStyle = style, dirty = true;
@@ -199,7 +202,7 @@ void drawSettings() {
 
 static void demoSheet(ImDrawList* d, ImVec2 screen) {
     static const float heights[] = {720, 1080, 2160};
-    static const View states[] = {{true, 1, 0, 0}, {true, 1, 1, 0}, {true, 1, 1, 10}, {true, 0.5f, 0, 0}};
+    static const View states[] = {{true, 1, 0.4f}, {true, 1, 1.5f}, {true, 1, 3}, {true, 0.5f, 0.2f}};
     static const char* names[] = {"rest", "moving", "firing", "aiming", "720p", "1080p", "4K"};
     d->AddRectFilled({0, 0}, screen, IM_COL32(96, 104, 112, 255));
     d->AddRectFilled({screen.x / 2, 0}, screen, IM_COL32(200, 205, 210, 255));
@@ -208,7 +211,7 @@ static void demoSheet(ImDrawList* d, ImVec2 screen) {
         d->AddText({30, 130 + y * 160.f}, IM_COL32_WHITE, names[4 + y / 2]);
         for (int x = 0; x < 4; x++) {
             Reticle r;
-            drawCross(d, r, states[x], y % 2 ? CrossSmall : CrossDot, {260 + x * 420.f, 140 + y * 160.f}, servers::uiScale(heights[y / 2]) * opt.crossSize, 10);
+            drawCross(d, r, states[x], y % 2 ? CrossSmall : CrossDot, {260 + x * 420.f, 140 + y * 160.f}, servers::uiScale(heights[y / 2]) * opt.crossSize, 10, heights[y / 2]);
         }
     }
 }
@@ -245,7 +248,7 @@ void drawView() {
     }
     ImVec2 middle{io.DisplaySize.x / 2, io.DisplaySize.y / 2};
     static Reticle reticle;
-    drawCross(d, reticle, v, opt.crossStyle, middle, servers::uiScale(io.DisplaySize.y) * opt.crossSize, io.DeltaTime);
+    drawCross(d, reticle, v, opt.crossStyle, middle, servers::uiScale(io.DisplaySize.y) * opt.crossSize, io.DeltaTime, io.DisplaySize.y);
     if (opt.on && opt.marks && at) drawMark(d, kind, (GetTickCount() - at) / 1000.f, c, scale);
     if (demoMode == 1) demoPanel();
     if (demoMode == 3) demoSheet(d, io.DisplaySize);
@@ -267,7 +270,7 @@ void demoView() {
     if (demoMode != 2) return;
     DWORD beat = (GetTickCount() - start) / 640;
     View v;
-    v.cross = true, v.kick = beat % 3 * 4.f;
+    v.cross = true, v.spread = 0.3f + beat % 3 * 1.2f;
     show(v);
     static DWORD last;
     if (beat != last) last = beat, mark((Mark)(beat % 3));

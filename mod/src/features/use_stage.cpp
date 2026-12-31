@@ -3,6 +3,7 @@
 #include "il2cpp.hpp"
 #include "models.hpp"
 #include "use_models.hpp"
+#include "use_voice.hpp"
 
 namespace use::stage {
 struct Bone { il::Held object; V at; Q facing; };
@@ -26,11 +27,24 @@ struct Library {
     bool ready = false;
 };
 struct Hidden { il::Held object; V size; };
+struct Eye {
+    il::Held lens, place;
+    float usualNear = 0;
+};
+struct Reach {
+    V want, mouth;
+    V hand, at;
+    float closest = 1e9f, handOff = 0;
+    bool wanted = false;
+};
 
 static Arms arms;
 static Set set;
 static Library library;
 static Hidden held;
+static Eye lens;
+static Reach reach;
+static constexpr float closeNear = 0.006f;
 static Look look;
 static drugs::Model skin;
 static Arm3 pose[2];
@@ -119,10 +133,32 @@ static bool bonesAlive() {
     return true;
 }
 
+static V seenBy(Object* t, const char* how, V at) { return il::value(il::call(t, how, {&at}, "Vector3"), V{}); }
+
+static void measure() {
+    Object *eye = lens.place.object, *root = transformOf(set.root.object), *hand = arms.part[Right][Hand].object.object;
+    if (!reach.wanted || !il::alive(eye) || !root) return;
+    V at = seenBy(eye, "InverseTransformPoint", seenBy(root, "TransformPoint", reach.want));
+    float apart = length(at - reach.mouth);
+    if (apart >= reach.closest) return;
+    reach.closest = apart, reach.at = at;
+    reach.handOff = length(seenBy(eye, "InverseTransformPoint", vec(hand, "get_position")) - reach.hand);
+}
+
+static void tellReach() {
+    static bool told[ModelCount];
+    if (reach.closest > 1 || told[look.model]) return;
+    told[look.model] = true;
+    float real = 100 / viewSize, half = tangent();
+    logf("use: %s came %.1f cm from the mouth, %.1f cm below and %.1f cm ahead of the eye, hand off by %.1f cm, view %.0f degrees, near plane %.3f", fileOf(look.model), reach.closest * real, -reach.at.y * real, reach.at.z * real, reach.handOff * real,
+         2 * std::atan(half) / turnsToRadians, il::value(il::call(lens.lens.object, "get_nearClipPlane"), 0.f));
+}
+
 static void onLateUpdate(Object* self, Method* method) {
     original(self, method);
     if (!arms.placed || self != arms.avatar.object || !bonesAlive()) return;
     writeBones();
+    measure();
     static bool told;
     if (!told) told = true, logf("use: arms follow the animation");
 }
@@ -228,8 +264,8 @@ static void learn() {
     }
     int sounds = 0;
     for (auto& s : library.sounds) sounds += s.object != nullptr;
-    library.ready = library.donor.object && library.exhale.object && library.wisp.object && sounds == SoundCount;
-    if (library.ready || library.tries == 5) logf("use: library %s, material %d, smoke %d, sounds %d of %d", library.ready ? "ok" : "partial", library.donor.object != nullptr, library.exhale.object && library.wisp.object, sounds, SoundCount);
+    library.ready = library.donor.object && library.exhale.object && library.wisp.object && sounds == SoundCough;
+    if (library.ready || library.tries == 5) logf("use: library %s, material %d, smoke %d, sounds %d of %d", library.ready ? "ok" : "partial", library.donor.object != nullptr, library.exhale.object && library.wisp.object, sounds, (int)SoundCough);
 }
 
 bool hooked() { return original != nullptr; }
@@ -263,7 +299,7 @@ static void clearFinish(Object* material, const Finish& f, int queue) {
 
 static Object* materialOf(const Finish& f, int queue = 3000) {
     if (!il::alive(library.donor.object)) return nullptr;
-    Object* made = models::material(library.donor.object, "", f.color.x, f.color.y, f.color.z, f.metal, f.gloss + 0.0005f * (f.alpha < 0.99f) + 0.001f * (f.light > 0));
+    Object* made = models::material(library.donor.object, f.image, f.color.x, f.color.y, f.color.z, f.metal, f.gloss + 0.0005f * (f.alpha < 0.99f) + 0.001f * (f.light > 0));
     if (!made) return nullptr;
     if (f.alpha < 0.99f) clearFinish(made, f, queue);
     if (f.light > 0) {
@@ -339,7 +375,7 @@ static Object* propFor(Model model) {
     }
     std::vector<Object*> materials;
     for (const Finish& f : finishOf(model, look)) materials.push_back(materialOf(f, model == Fog ? 2990 : 3000));
-    std::string file = std::string("use/") + fileOf(model) + ".mesh";
+    std::string file = meshOf(model, look);
     Object* mesh = models::mesh(file);
     if (!mesh || materials.empty() || !materials[0]) return nullptr;
     materials.resize(models::submeshes(file), materials.back());
@@ -407,6 +443,29 @@ static void showLiquid(const Liquid& l) {
     set.wet = l.shown;
 }
 
+void eye(Object* playerCamera) {
+    Object* found = il::get<Object*>(playerCamera, "Camera", nullptr);
+    if (!il::alive(found) || found == lens.lens.object) return;
+    lens.lens.set(found), lens.place.set(transformOf(found));
+}
+
+float tangent() {
+    float degrees = il::alive(lens.lens.object) ? il::value(il::call(lens.lens.object, "get_fieldOfView"), 80.f) : 80.f;
+    return std::tan(std::clamp(degrees, 20.f, 120.f) / 2 * turnsToRadians);
+}
+
+static void seeClose(bool on) {
+    if (on == (lens.usualNear > 0)) return;
+    bool alive = il::alive(lens.lens.object);
+    if (on && !alive) return;
+    float plane = on ? closeNear : lens.usualNear;
+    if (on) {
+        lens.usualNear = il::value(il::call(lens.lens.object, "get_nearClipPlane"), 0.f);
+        if (lens.usualNear <= closeNear || lens.usualNear > 0.2f) return void(lens.usualNear = 0);
+    } else lens.usualNear = 0;
+    if (alive) il::call(lens.lens.object, "set_nearClipPlane", {&plane});
+}
+
 static void clearSet() {
     destroy(set.root.object);
     if (set.liquidMesh.object) destroy(set.liquidMesh.object);
@@ -424,11 +483,12 @@ bool begin(const Look& next, const drugs::Model* model) {
     if (root) takeSmoke(set.wisp, library.wisp.object, root), takeSmoke(set.exhale, library.exhale.object, root);
     static bool told;
     if (!told || !ok) told = true, logf("use: %s", !ok ? "no arms found, playing without hands" : root ? "arms and props ready" : "props have no place, playing with hands only");
-    if (!ok) restoreArms(false);
+    if (ok) seeClose(true);
+    else restoreArms(false);
     return ok;
 }
 
-void show(const Scene& s) {
+void show(const Scene& s, V mouth) {
     if (!arms.taken || !bonesAlive()) return;
     keepShowing();
     static const Rig rig = standardRig();
@@ -439,6 +499,7 @@ void show(const Scene& s) {
     }
     if (!arms.placed) writeBones();
     arms.placed = true;
+    reach.wanted = s.shown[Right], reach.want = s.end, reach.mouth = mouth, reach.hand = handOf(rig, Right, hands.grip[Right]).at;
     if (!il::alive(set.root.object)) return;
     showProps(s);
     showLiquid(s.liquid);
@@ -447,6 +508,8 @@ void show(const Scene& s) {
 }
 
 void sound(Sound which) {
+    if (which == SoundCough) return voice::cough(lens.lens.object);
+    if (which == SoundSigh) return voice::sigh(lens.lens.object);
     Object* source = library.sounds[which].object;
     Object* parent = arms.taken ? il::call(arms.body.object, "get_parent") : nullptr;
     Object* made = cloneInto(source, parent);
@@ -475,6 +538,9 @@ void hide(Object* equippable) {
 }
 
 void end(bool armsTaken) {
+    tellReach();
+    reach = {};
+    seeClose(false);
     restoreArms(armsTaken);
     forgetArms();
     clearSet();
@@ -483,6 +549,8 @@ void end(bool armsTaken) {
 
 void leave() {
     end(false);
+    voice::leave();
+    lens.lens.set(nullptr), lens.place.set(nullptr);
     library.donor.set(nullptr), library.wisp.set(nullptr), library.exhale.set(nullptr);
     for (auto& s : library.sounds) s.set(nullptr);
     library.ready = false, library.tries = 0;

@@ -46,6 +46,11 @@ static fs::path worldFile;
 static std::string published;
 static bool hooked, hosting;
 
+std::string styleOf(Object* vehicle) {
+    auto it = worn.find(vehicle);
+    return it != worn.end() && it->second && designOf(*it->second) ? designOf(*it->second)->id : "";
+}
+
 static Class* cManager() { return il::cls("ScheduleOne.Vehicles", "VehicleManager"); }
 
 static std::string guidOf(Object* vehicle) {

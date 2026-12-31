@@ -44,6 +44,7 @@ void label(Skin& skin);
 void undress(Skin& skin);
 const Design* designOf(const Skin& skin);
 Object* vehicleOf(const Skin& skin);
+std::string styleOf(Object* vehicle);
 
 Object* transformOf(Object* component);
 Vec3 position(Object* transform);

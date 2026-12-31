@@ -75,6 +75,12 @@ static Object* definitionOf(const Strain& s, bool grown) {
     return made;
 }
 
+Object* grow(const std::string& id) {
+    for (auto& s : strains())
+        if (id == s.id) return definitionOf(s, true);
+    return nullptr;
+}
+
 using HarvestFn = Object* (*)(Object*, int, Method*);
 static HarvestFn originalHarvest;
 static Object* onHarvest(Object* self, int quantity, Method* m) {

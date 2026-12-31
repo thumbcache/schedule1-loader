@@ -17,6 +17,8 @@ void enter(bool saves);
 void tick(const Turn& turn);
 void leave();
 std::string place(Object* item);
+std::string spill(Object* item, int number);
+std::vector<std::string> forfeit();
 std::vector<std::string> save();
 std::vector<std::string> owed();
 bool changed();

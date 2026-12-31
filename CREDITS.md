@@ -44,3 +44,30 @@ Everything in `assets/drinks` was made for this mod: bottles, glasses, garnishes
 # Drug assets
 
 Everything in `assets/drugs` was made for this mod: all models, pictures, label and icons. Nothing was downloaded, and there are no brand names or logos.
+
+## Glass
+The glass sounds are made in code and need no file. When it is loaded, the game's own recording `Car_Medium_Light_Smash_Glass_01` is played from the game's memory. It is not copied or shipped. No outside sound, model or texture is used.
+
+# Treatment assets
+
+Everything in `assets/injuries` and the meshes `roll`, `wrap`, `strip`, `slats`, `straps`, `pillbottle` and `kitbox` in `assets/use` were made for this mod. Nothing was downloaded, and there are no brand names or logos. The first aid kit carries a plain white cross on green.
+
+## Gun parts, finishes and ammo boxes
+
+Everything in `assets/attach/sights`, `assets/attach/hardware` and `assets/attach/ammo`, and the `assets/attach/glow_*.mesh` files, was made for this mod: models, textures and icons. No outside model or texture is used, and there are no brand names or logos.
+
+`assets/attach/finish` holds copies of the guns in `assets/guns` with the triangles sorted by material, so a finish can colour them apart. The shapes are unchanged. The source and licence of each gun apply to its copy:
+
+- `finish/smg`: "Submachine gun (scorpion inspired)" by Kutejnikov, https://opengameart.org/content/submachine-gun-scorpion-inspired, licence CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: as listed under Guns, triangles sorted by material.
+- `finish/bullpup`: "Bullpup Submachine Gun" by Kutejnikov, https://opengameart.org/content/bullpup-submachine-gun, licence CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: as listed under Guns, triangles sorted by material.
+- `finish/heavy`: "Service Pistol" by Mateusz Sadek, https://polyhaven.com/a/service_pistol, licence CC0.
+- `finish/marksman`: "Bolt Action Rifle 7.62" by Mateusz Sadek, https://polyhaven.com/a/bolt_action_rifle_7_62, licence CC0.
+- The other finishes belong to guns modelled for this mod. No outside model is used.
+
+# Trays and the powder sequence
+
+Everything in `assets/trays` and the models `bag`, `card`, `grains` and `heap` in `assets/use` were made for this mod. Nothing was downloaded.
+
+# Strong bottles, glasses and throat sounds
+
+The labels and pictures of the strong bottles and of the empty glasses were made for this mod. The coughing and breathing sounds are calculated in `src/features/throat.hpp`. Nothing was downloaded.

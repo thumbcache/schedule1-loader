@@ -1,4 +1,5 @@
 #include "gunpose_data.hpp"
+#include <algorithm>
 
 namespace gunpose {
 const Grip grips[3] = {
@@ -6,7 +7,7 @@ const Grip grips[3] = {
      {{-0.45589f, -0.13302f, -0.31208f, -0.82285f}, {-0.0481f, 0.012398f, 0.49065f, -0.86994f}, {-0.045869f, 0.014437f, 0.32665f, -0.94392f}, {-0.32952f, -0.070146f, 0.090396f, -0.93719f}, {-0.73659f, -0.013356f, -0.080476f, -0.67141f}, {-0.4086f, -0.019384f, -0.056587f, -0.91075f}},
      {{0.18931f, -0.02707f, -0.2079f, 0.95927f}, {0.0045486f, 0.02086f, 0.019147f, 0.99959f}, {0.0050658f, 0.018844f, 0.00029099f, 0.99981f}, {-0.10479f, -0.0016655f, 0.0088627f, 0.99445f}, {0.44947f, -0.0049151f, -0.021847f, 0.89302f}, {0.059229f, -0.0062854f, -0.00098939f, 0.99822f}},
      {0.25325f, 0.207f, 0.207f}, {0, 0, -0.0588f}, {0, -0.045f, -0.0775f}, {}, 0},
-    {{{0.0033971f, -0.0032284f, -0.03174f}, {0.49628f, -0.42875f, -0.52474f, 0.54271f}}, {{-0.010788f, -0.015877f, -0.032303f}, {0.46206f, 0.67138f, 0.38932f, 0.42917f}},
+    {{{0.0033971f, -0.0032284f, -0.03174f}, {0.49628f, -0.42875f, -0.52474f, 0.54271f}}, {{-0.0114f, -0.015877f, -0.032303f}, {0.46206f, 0.67138f, 0.38932f, 0.42917f}},
      {{-0.45589f, -0.13302f, -0.31208f, -0.82285f}, {-0.0481f, 0.012398f, 0.49065f, -0.86994f}, {-0.045869f, 0.014437f, 0.32665f, -0.94392f}, {-0.32952f, -0.070146f, 0.090396f, -0.93719f}, {-0.73659f, -0.013356f, -0.080476f, -0.67141f}, {-0.4086f, -0.019384f, -0.056587f, -0.91075f}},
      {{0.18931f, -0.02707f, -0.2079f, 0.95927f}, {0.0045486f, 0.02086f, 0.019147f, 0.99959f}, {0.0050658f, 0.018844f, 0.00029099f, 0.99981f}, {-0.10479f, -0.0016655f, 0.0088627f, 0.99445f}, {0.44947f, -0.0049151f, -0.021847f, 0.89302f}, {0.059229f, -0.0062854f, -0.00098939f, 0.99822f}},
      {0.233f, 0.19075f, 0.19075f}, {0, 0, -0.0678f}, {0, -0.045f, -0.0928f}, {}, 0},
@@ -19,38 +20,49 @@ const Grip grips[3] = {
 const Q restForeRight{-0.0108f, 0.1271f, 0.697f, 0.7057f}, restForeLeft{-0.0092f, -0.2457f, -0.7057f, 0.6645f};
 
 const Stance stances[3] = {
-    {{0.025f, -0.035f, 0.083f}, {-2, -4, -3}, {-0.004f, -0.008f, -0.006f}, {16, -14, 6}, {-0.010f, 0.006f, 0.002f}, {-14, 4, 12},
+    {{0.025f, -0.035f, 0.083f}, -3, {-0.004f, -0.008f, -0.006f}, {16, -14, 6}, {-0.012f, 0.014f, -0.002f}, {-22, -18, -16},
      {0.052f, -0.074f, -0.004f}, {-0.040f, -0.084f, 0.004f}, {0.050f, -0.074f, -0.002f}, {-0.046f, -0.080f, 0.0f}},
-    {{0.031f, -0.040f, 0.066f}, {-1.5f, -5, -4}, {-0.003f, -0.004f, 0.002f}, {12, -26, 10}, {-0.008f, 0.006f, 0.004f}, {-10, 6, 16},
+    {{0.031f, -0.040f, 0.066f}, -4, {-0.003f, -0.004f, 0.002f}, {12, -26, 10}, {-0.009f, 0.008f, 0.005f}, {-12, -20, -22},
      {0.062f, -0.066f, -0.050f}, {-0.040f, -0.084f, 0.010f}, {0.056f, -0.072f, -0.050f}, {-0.046f, -0.080f, 0.010f}},
-    {{0.028f, -0.038f, 0.080f}, {-1.5f, -4, -3}, {-0.004f, -0.006f, 0}, {14, -20, 8}, {-0.010f, 0.006f, 0.002f}, {-12, 5, 14},
+    {{0.028f, -0.038f, 0.080f}, -3, {-0.004f, -0.006f, 0}, {14, -20, 8}, {-0.011f, 0.011f, 0.003f}, {-14, -22, -18},
      {0.054f, -0.074f, -0.016f}, {-0.040f, -0.084f, 0.008f}, {0.050f, -0.076f, -0.010f}, {-0.046f, -0.080f, 0.006f}},
 };
 
 const Hold holds[] = {
-    {"m1911", PistolGrip, Handgun, {0, 0, -0.0588f}, {0, -0.045f, -0.0775f}, 0.0688f, -0.068f, -0.109f},
-    {"goldenm1911", PistolGrip, Handgun, {0, 0, -0.0588f}, {0, -0.045f, -0.0775f}, 0.0688f, -0.068f, -0.109f},
-    {"revolver", RevolverGrip, Handgun, {0, 0, -0.0678f}, {0, -0.045f, -0.0928f}, 0.0735f, -0.04f, -0.116f},
-    {"pumpshotgun", Wrist, Long, {0, 0.003f, -0.23f}, {0, -0.0114f, -0.27f}, 0.047f, -0.07f, -0.355f, true, {0, -0.022f, 0.165f}, 0.0423f, false, {}, {}, false, false, {0, -0.0045f, 0.002f}, -18},
-    {"leet_smg", PistolGrip, Short, {0, 0, -0.0585f}, {0, -0.05f, -0.0698f}, 0.09f, -0.04f, -0.099f, false, {}, 0, true, {0, 0.05f, 0.041f}, {0, -0.086f, 0.064f}},
-    {"leet_heavy_pistol", PistolGrip, Handgun, {0, 0, -0.0714f}, {0, -0.045f, -0.0817f}, 0.063f, -0.081f, -0.121f},
-    {"leet_compact", PistolGrip, Handgun, {0, 0, -0.0732f}, {0, -0.04f, -0.0859f}, 0.0665f, -0.086f, -0.111f},
-    {"leet_snub", RevolverGrip, Handgun, {0, 0, -0.0655f}, {0, -0.04f, -0.0842f}, 0.0757f, -0.04f, -0.113f},
-    {"leet_bullpup", PistolGrip, Short, {0, 0, -0.059f}, {0, -0.05f, -0.0906f}, 0.0982f, -0.12f, -0.368f, true, {0, 0.0271f, 0.05f}, 0.036f, true, {0, 0.045f, -0.15f}, {0, -0.189f, -0.148f}},
-    {"leet_rifle", PistolGrip, Long, {0, -0.02f, -0.176f}, {0, -0.07f, -0.198f}, 0.055f, -0.034f, -0.476f, true, {0, -0.0197f, 0.1f}, 0.041f, true, {0, -0.027f, -0.101f}, {0, -0.199f, -0.068f}},
-    {"leet_carbine", PistolGrip, Long, {0, -0.03f, -0.2164f}, {0, -0.09f, -0.2358f}, 0.073f, -0.145f, -0.463f, true, {0, -0.0004f, 0.15f}, 0.041f, true, {0, -0.025f, -0.075f}, {0, -0.182f, -0.073f}},
-    {"leet_lmg", PistolGrip, Long, {0, -0.04f, -0.2199f}, {0, -0.09f, -0.2367f}, 0.08f, -0.161f, -0.488f, true, {0, -0.0384f, 0.15f}, 0.047f, true, {0, -0.03f, -0.042f}, {0, -0.134f, -0.042f}},
-    {"leet_sniper", PistolGrip, Long, {0, -0.04f, -0.2214f}, {0, -0.09f, -0.2366f}, 0.08f, -0.229f, -0.497f, true, {0, -0.0223f, 0.14f}, 0.044f, true, {0, -0.006f, -0.092f}, {0, -0.083f, -0.081f}, false, true},
-    {"leet_tactical", PistolGrip, Long, {0, -0.03f, -0.2193f}, {0, -0.085f, -0.2452f}, 0.0644f, -0.199f, -0.498f, true, {0, -0.018f, 0.165f}, 0.04f, false, {}, {}, true, true},
-    {"leet_marksman", Wrist, Long, {0, -0.011f, -0.23f}, {0, -0.028f, -0.27f}, 0.0569f, -0.145f, -0.467f, true, {0, -0.0026f, 0.12f}, 0.024f, true, {0, -0.015f, -0.095f}, {0, -0.053f, -0.095f}, false, true, {0, -0.0025f, 0.002f}, -18},
-    {"leet_double", Wrist, Long, {0, 0.0235f, -0.23f}, {0, -0.0036f, -0.28f}, 0.056f, -0.171f, -0.361f, true, {0, -0.0002f, 0.06f}, 0.046f, false, {}, {}, false, false, {0, -0.006f, 0.002f}, -18},
-    {"leet_lever", Wrist, Long, {0, 0.003f, -0.23f}, {0, -0.0032f, -0.29f}, 0.0466f, 0.02f, -0.55f, true, {0, -0.015f, 0.11f}, 0.036f, false, {}, {}, false, true, {0, -0.006f, 0.002f}, -18},
+    {.id = "m1911", .style = PistolGrip, .stance = Handgun, .work = SlideOver, .gripTop = {0, 0, -0.0588f}, .gripLow = {0, -0.045f, -0.0775f}, .sight = 0.0688f, .sightRear = -0.068f, .rear = -0.109f, .magazine = true, .magTop = {0, 0.02f, -0.052f}, .magLow = {0, -0.07f, -0.1115f}, .handle = {0, 0.064f, -0.066f}, .travel = 0.041f},
+    {.id = "goldenm1911", .style = PistolGrip, .stance = Handgun, .work = SlideOver, .gripTop = {0, 0, -0.0588f}, .gripLow = {0, -0.045f, -0.0775f}, .sight = 0.0688f, .sightRear = -0.068f, .rear = -0.109f, .magazine = true, .magTop = {0, 0.02f, -0.052f}, .magLow = {0, -0.07f, -0.1115f}, .handle = {0, 0.064f, -0.066f}, .travel = 0.041f},
+    {.id = "revolver", .style = RevolverGrip, .stance = Handgun, .feed = Cylinder, .gripTop = {0, 0, -0.0678f}, .gripLow = {0, -0.045f, -0.0928f}, .sight = 0.0735f, .sightRear = -0.04f, .rear = -0.116f},
+    {.id = "pumpshotgun", .style = PistolGrip, .stance = Long, .feed = Shells, .work = PumpSlide, .gripTop = {0, 0.003f, -0.23f}, .gripLow = {0, -0.0114f, -0.27f}, .handShift = {0.0005f, -0.004f, -0.009f}, .handTilt = -30, .sight = 0.047f, .sightRear = -0.07f, .rear = -0.355f, .under = true, .support = {0, -0.022f, 0.165f}, .supportWide = 0.0423f, .port = {0, -0.012f, -0.115f}},
+    {.id = "leet_smg", .style = PistolGrip, .stance = Short, .work = SlideOver, .gripTop = {0, 0, -0.0585f}, .gripLow = {0, -0.05f, -0.0698f}, .sight = 0.09f, .sightRear = -0.04f, .rear = -0.099f, .magazine = true, .magTop = {0, 0.05f, 0.041f}, .magLow = {0, -0.086f, 0.064f}, .handle = {0, 0.086f, 0.055f}, .travel = 0.03f},
+    {.id = "leet_heavy_pistol", .style = PistolGrip, .stance = Handgun, .work = SlideOver, .gripTop = {0, 0, -0.0714f}, .gripLow = {0, -0.045f, -0.0817f}, .sight = 0.063f, .sightRear = -0.081f, .rear = -0.121f, .magazine = true, .magTop = {0, 0.02f, -0.06f}, .magLow = {0, -0.066f, -0.098f}, .handle = {0, 0.058f, -0.088f}, .travel = 0.041f, .sealed = true},
+    {.id = "leet_compact", .style = PistolGrip, .stance = Handgun, .work = SlideOver, .gripTop = {0, 0, -0.0732f}, .gripLow = {0, -0.04f, -0.0859f}, .sight = 0.0665f, .sightRear = -0.086f, .rear = -0.111f, .magazine = true, .magTop = {0, 0.027f, -0.06f}, .magLow = {0, -0.0615f, -0.096f}, .handle = {0, 0.056f, -0.075f}, .travel = 0.041f},
+    {.id = "leet_snub", .style = RevolverGrip, .stance = Handgun, .feed = Cylinder, .gripTop = {0, 0, -0.0655f}, .gripLow = {0, -0.04f, -0.0842f}, .sight = 0.0757f, .sightRear = -0.04f, .rear = -0.113f},
+    {.id = "leet_bullpup", .style = PistolGrip, .stance = Short, .work = SlideSide, .gripTop = {0, 0, -0.059f}, .gripLow = {0, -0.05f, -0.0906f}, .handShift = {0.001f, -0.0025f, -0.002f}, .handTilt = 0, .sight = 0.0982f, .sightRear = -0.12f, .rear = -0.368f, .under = true, .support = {0, 0.0271f, 0.05f}, .supportWide = 0.036f, .magazine = true, .magTop = {0, 0.045f, -0.15f}, .magLow = {-0.006f, -0.18f, -0.156f}, .handle = {-0.0156f, 0.062f, -0.19f}, .travel = 0.03f},
+    {.id = "leet_rifle", .style = PistolGrip, .stance = Long, .work = BoltRight, .gripTop = {0, -0.02f, -0.176f}, .gripLow = {0, -0.07f, -0.198f}, .handShift = {0.001f, -0.007f, -0.002f}, .handTilt = -4, .sight = 0.055f, .sightRear = -0.034f, .rear = -0.476f, .under = true, .support = {0, -0.0197f, 0.1f}, .supportWide = 0.041f, .magazine = true, .magTop = {0, -0.027f, -0.101f}, .magLow = {0, -0.199f, -0.068f}, .handle = {0.0351f, 0.0181f, -0.0724f}},
+    {.id = "leet_carbine", .style = PistolGrip, .stance = Long, .work = BoltRight, .gripTop = {0, -0.03f, -0.2164f}, .gripLow = {0, -0.09f, -0.2358f}, .sight = 0.073f, .sightRear = -0.145f, .rear = -0.463f, .under = true, .support = {0, -0.0004f, 0.15f}, .supportWide = 0.041f, .magazine = true, .magTop = {0, -0.025f, -0.075f}, .magLow = {0, -0.182f, -0.073f}, .handle = {0.0112f, 0.0209f, -0.075f}},
+    {.id = "leet_lmg", .style = PistolGrip, .stance = Long, .work = BoltRight, .gripTop = {0, -0.04f, -0.2199f}, .gripLow = {0, -0.09f, -0.2367f}, .handShift = {0.001f, -0.0025f, 0}, .sight = 0.08f, .sightRear = -0.161f, .rear = -0.488f, .under = true, .support = {0, -0.0384f, 0.15f}, .supportWide = 0.047f, .magazine = true, .magTop = {0, -0.03f, -0.042f}, .magLow = {-0.014f, -0.158f, -0.042f}, .handle = {0.0471f, 0.012f, -0.021f}},
+    {.id = "leet_sniper", .style = PistolGrip, .stance = Long, .work = BoltRight, .gripTop = {0, -0.04f, -0.2214f}, .gripLow = {0, -0.09f, -0.2366f}, .handShift = {0, -0.0025f, -0.002f}, .handTilt = -8, .sight = 0.08f, .sightRear = -0.229f, .rear = -0.497f, .under = true, .support = {0, -0.0223f, 0.14f}, .supportWide = 0.044f, .magazine = true, .magTop = {0, -0.006f, -0.092f}, .magLow = {0, -0.083f, -0.089f}, .handle = {0.0583f, -0.0261f, -0.2009f}, .cycle = 1.4f},
+    {.id = "leet_tactical", .style = PistolGrip, .stance = Long, .feed = Shells, .work = PumpSlide, .gripTop = {0, -0.03f, -0.2193f}, .gripLow = {0, -0.085f, -0.2452f}, .handShift = {0, -0.0025f, -0.002f}, .handTilt = -8, .sight = 0.0644f, .sightRear = -0.199f, .rear = -0.498f, .under = true, .support = {0, -0.018f, 0.165f}, .supportWide = 0.04f, .port = {0, -0.02f, -0.14f}, .cycle = 0.8f},
+    {.id = "leet_marksman", .style = PistolGrip, .stance = Long, .work = BoltRight, .gripTop = {0, -0.011f, -0.23f}, .gripLow = {0, -0.028f, -0.27f}, .handShift = {0.0005f, 0, -0.006f}, .handTilt = -50, .sight = 0.0569f, .sightRear = -0.145f, .rear = -0.467f, .under = true, .support = {0, -0.0026f, 0.12f}, .supportWide = 0.024f, .magazine = true, .magTop = {0, -0.015f, -0.095f}, .magLow = {0, -0.053f, -0.095f}, .handle = {0.0307f, 0.0061f, -0.1142f}, .cycle = 1.15f},
+    {.id = "leet_double", .style = PistolGrip, .stance = Long, .feed = Break, .gripTop = {0, 0.0235f, -0.23f}, .gripLow = {0, -0.0036f, -0.28f}, .handShift = {0.0005f, -0.0045f, -0.01f}, .handTilt = -30, .sight = 0.056f, .sightRear = -0.171f, .rear = -0.361f, .under = true, .support = {0, -0.0002f, 0.06f}, .supportWide = 0.046f, .port = {0, 0.047f, -0.16f}, .hinge = {0, 0.006f, -0.085f}},
+    {.id = "leet_lever", .style = PistolGrip, .stance = Long, .feed = Shells, .work = LeverRight, .gripTop = {0, 0.003f, -0.23f}, .gripLow = {0, -0.0032f, -0.29f}, .handShift = {0.0005f, -0.0025f, 0.003f}, .handTilt = -50, .sight = 0.0466f, .sightRear = 0.02f, .rear = -0.55f, .under = true, .support = {0, -0.015f, 0.11f}, .supportWide = 0.036f, .port = {0, -0.008f, -0.09f}, .hinge = {0, -0.014f, -0.127f}, .cycle = 0.85f},
 };
 const int holdCount = sizeof holds / sizeof *holds;
 
-const Hold* holdOf(const char* id, bool longGun) {
+const Hold* holdOf(const char* id) {
     for (auto& h : holds)
         if (!strcmp(h.id, id)) return &h;
-    return longGun ? &holds[3] : &holds[0];
+    return nullptr;
+}
+
+Hold holdFor(const char* id, Shape shape, float top, float rear) {
+    if (const Hold* known = holdOf(id)) return *known;
+    Hold h = *holdOf(shape == ShapeLong ? "pumpshotgun" : shape == ShapeRevolver ? "revolver" : "m1911");
+    h.known = false;
+    if (h.work != PumpSlide) h.work = NoWork;
+    if (top > h.gripTop.y + 0.02f && top < 0.16f) h.sight = top;
+    if (rear < h.gripTop.z && rear > -0.6f) h.rear = rear;
+    h.sightRear = std::max(h.rear * 0.4f, -0.2f);
+    return h;
 }
 }

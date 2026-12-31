@@ -21,7 +21,13 @@ struct Made {
 
 static std::map<std::string, Look> looks;
 static std::map<std::string, Body> bodies;
+static std::map<std::string, std::string> shapes;
 static std::map<std::string, Made> made;
+
+static std::string shapeOf(const std::string& model) {
+    auto it = shapes.find(model);
+    return it == shapes.end() ? model : it->second;
+}
 
 static Class* unity(const char* name) { return il::cls("UnityEngine", name); }
 static Object* transformOf(Object* o) { return il::alive(o) ? il::call(o, "get_transform") : nullptr; }
@@ -37,6 +43,10 @@ static void readManifest() {
             if (in >> l.kind >> l.r >> l.g >> l.b >> l.a >> l.metal >> l.smooth >> l.texture) looks[name] = l;
             continue;
         }
+        if (word == "shape") {
+            in >> shapes[name];
+            continue;
+        }
         Body b;
         if (word == "drink") in >> b.glass;
         in >> b.liquid;
@@ -48,9 +58,18 @@ static void readManifest() {
 
 struct Item { const char *id, *name, *about, *model; float price; int value, levels; bool cocktail; };
 
+static const char* aboutOf(const Bottle& b) {
+    static std::map<std::string, std::string> texts;
+    std::string& text = texts[b.id];
+    char strength[24];
+    snprintf(strength, sizeof strength, " %g%% ABV.", b.abv);
+    text = b.abv > 0 ? std::string(b.about) + strength : b.about;
+    return text.c_str();
+}
+
 static std::vector<Item> items() {
     std::vector<Item> all;
-    for (auto& b : bottles()) all.push_back({b.id, b.name, b.about, b.model, b.price, b.servings, 4, false});
+    for (auto& b : bottles()) all.push_back({b.id, b.name, aboutOf(b), b.model, b.price, b.servings, 4, false});
     for (auto* list : {&recipes(), &houseMixes()})
         for (auto& r : *list) {
             Result plain{&r, true, 60, 14, glassInfo[r.glass].sips, ""};
@@ -150,7 +169,7 @@ static bool attach(Object* parent, const char* node, const std::string& mesh, co
     return shape && materials.size() == names.size() && models::attach(parent, node, shape, materials, layer);
 }
 
-static std::string liquidMesh(const Item& i, const Body& b, int level) { return (i.cocktail ? "glass_" + b.glass : std::string(i.model)) + "_liquid_" + std::to_string(level); }
+static std::string liquidMesh(const Item& i, const Body& b, int level) { return (i.cocktail ? "glass_" + b.glass : shapeOf(i.model)) + "_liquid_" + std::to_string(level); }
 
 static bool dressCocktail(const Body& b, Object* root, const Donors& donors, int layer) {
     std::string base = "glass_" + b.glass;
@@ -171,7 +190,7 @@ static bool dress(const Item& i, Object* component) {
     int layer = il::value(il::call(il::call(filters[0], "get_gameObject"), "get_layer"), 0);
     Object* root = transformOf(component);
     const Body& b = it->second;
-    bool ok = i.cocktail ? dressCocktail(b, root, donors, layer) : attach(root, "leet bottle", i.model, b.looks, donors, layer);
+    bool ok = i.cocktail ? dressCocktail(b, root, donors, layer) : attach(root, "leet bottle", shapeOf(i.model), b.looks, donors, layer);
     if (b.liquid != "-") ok &= attach(root, "leet liquid", liquidMesh(i, b, i.levels), {b.liquid}, donors, layer);
     if (ok)
         for (Object* f : filters) il::call(f, "set_sharedMesh", {nullptr});
@@ -214,7 +233,7 @@ void updateHeld(Object* equippable, const std::string& id, int value) {
     int level = b ? (std::max(value, 0) * 4 + b->servings - 1) / b->servings : unpackValue(value).sips;
     if (last == il::nativePtr(equippable) && level == lastLevel) return;
     last = il::nativePtr(equippable), lastLevel = level;
-    std::string base = b ? b->model : "glass_" + body->second.glass;
+    std::string base = b ? shapeOf(b->model) : "glass_" + body->second.glass;
     Object* mesh = level > 0 ? models::mesh("drinks/" + base + "_liquid_" + std::to_string(level) + ".mesh") : nullptr;
     for (Object* f : partsOf(equippable, "MeshFilter"))
         if (il::text(il::call(f, "get_name")) == "leet liquid") il::call(f, "set_sharedMesh", {mesh});

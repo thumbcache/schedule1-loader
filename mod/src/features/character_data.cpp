@@ -187,11 +187,10 @@ bool unpack(const std::string& text, Look& out) {
 }
 
 namespace fs = std::filesystem;
-using Lines = std::vector<std::pair<std::string, std::string>>;
 static fs::path looksFile() { return fs::path(gameDir()) / L"leet-looks.ini"; }
 static fs::path extrasFile() { return fs::path(gameDir()) / L"leet-characters.ini"; }
 
-static Lines readLines(const fs::path& path) {
+Lines readLines(const fs::path& path) {
     Lines out;
     std::ifstream f(path, std::ios::binary);
     for (std::string line; out.size() < 500 && std::getline(f, line);) {
@@ -202,7 +201,7 @@ static Lines readLines(const fs::path& path) {
     return out;
 }
 
-static bool writeLines(const fs::path& path, const Lines& lines) {
+bool writeLines(const fs::path& path, const Lines& lines) {
     fs::path fresh = path;
     fresh += L".new";
     {

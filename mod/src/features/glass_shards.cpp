@@ -1,111 +1,280 @@
 #include "glass_break.hpp"
+#include <cstring>
 
 namespace panes {
-struct Burst {
-    il::Held object, mesh, material;
+struct Slot {
+    il::Held object, mesh, plain, edge, cloud, haze, points, normals;
     Swarm swarm;
-    float age = 0;
-    int look = 0, rest = 0;
-    bool active = false, rang = false;
+    Landing landed;
+    float age = 0, rang = 0;
+    int look = 0, falls = 0;
+    bool active = false, shown = false, misty = false;
 };
-static constexpr float life = 16, fading = 3;
-static Burst pool[10];
+static constexpr float life = 75, fading = 4, mist = 1.1f, farthest = 75;
+static constexpr int mostShards = 1400, mostAsks = 14;
+static Slot pool[12];
+static il::Held puff, soft;
 
-static void stop(Burst& b) {
-    destroy(b.object.object);
-    destroy(b.mesh.object);
-    destroy(b.material.object);
-    b.object.set(nullptr), b.mesh.set(nullptr), b.material.set(nullptr);
+static void show(il::Held& held, bool on) {
+    if (il::alive(held.object)) il::call(held.object, "SetActive", {&on});
+}
+
+static void stop(Slot& b) {
+    show(b.object, false);
+    show(b.cloud, false);
+    b.points.set(nullptr), b.normals.set(nullptr);
     b.swarm = {};
-    b.active = false;
+    b.active = b.shown = b.misty = false;
 }
 
 void clearShards() {
-    for (auto& b : pool) stop(b);
-}
-
-static Burst& spare() {
-    Burst* oldest = &pool[0];
     for (auto& b : pool) {
-        if (!b.active) return b;
-        if (b.age > oldest->age) oldest = &b;
+        stop(b);
+        for (il::Held* h : {&b.object, &b.cloud, &b.mesh, &b.plain, &b.edge, &b.haze}) destroy(h->object), h->set(nullptr);
     }
-    stop(*oldest);
-    return *oldest;
 }
 
-static bool show(Burst& b) {
-    Sheet now = b.swarm.posed();
-    now.uv = b.swarm.base.uv;
-    now.faces = b.swarm.base.faces;
-    Object* mesh = meshOf(now);
-    Object* material = mesh ? ownCopy(b.look) : nullptr;
-    Object* made = material ? il::create(engineClass("GameObject")) : nullptr;
-    b.mesh.set(mesh), b.material.set(material);
-    bool ok = false;
-    if (made) il::call(made, ".ctor", {il::str("leet glass shards")}, "String", &ok);
-    if (!ok) return false;
-    b.object.set(made);
-    il::call(transformOf(made), "set_position", {&b.swarm.origin});
+int liveShards() {
+    int sum = 0;
+    for (auto& b : pool)
+        if (b.active) sum += (int)b.swarm.shards.size();
+    return sum;
+}
+
+static Slot& spare(int wanted) {
+    while (true) {
+        Slot *oldest = nullptr, *unused = nullptr;
+        for (auto& b : pool) {
+            if (!b.active) unused = unused ? unused : &b;
+            else if (!oldest || b.age > oldest->age) oldest = &b;
+        }
+        if (unused && (!oldest || liveShards() + wanted <= mostShards)) return *unused;
+        stop(*oldest);
+    }
+}
+
+static Object* shell(const char* name, Object* mesh, const std::vector<Object*>& materials) {
+    Object* made = il::create(engineClass("GameObject"));
+    bool ok = false, on = false;
+    int none = 0;
+    if (made) il::call(made, ".ctor", {il::str(name)}, "String", &ok);
+    if (!ok) return nullptr;
+    il::call(made, "SetActive", {&on});
     Object* filter = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshFilter"))}, "Type");
     Object* renderer = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshRenderer"))}, "Type");
-    if (!il::alive(filter) || !il::alive(renderer)) return false;
-    il::call(mesh, "MarkDynamic");
+    Object* list = il::newArray(engineClass("Material"), materials.size());
+    if (!il::alive(filter) || !il::alive(renderer) || !list) return destroy(made), nullptr;
+    memcpy((char*)list + 0x20, materials.data(), materials.size() * sizeof(Object*));
     il::call(filter, "set_sharedMesh", {mesh});
-    il::call(renderer, "set_sharedMaterial", {material});
-    int none = 0;
+    il::call(renderer, "set_sharedMaterials", {list});
     il::call(renderer, "set_shadowCastingMode", {&none});
+    return made;
+}
+
+static bool ready(Slot& b) {
+    if (il::alive(b.object.object) && il::alive(b.mesh.object) && il::alive(b.plain.object) && il::alive(b.edge.object)) return true;
+    for (il::Held* h : {&b.object, &b.mesh, &b.plain, &b.edge}) destroy(h->object), h->set(nullptr);
+    Object* mesh = il::create(engineClass("Mesh"));
+    bool ok = false;
+    if (mesh) il::call(mesh, ".ctor", {}, nullptr, &ok);
+    if (!ok) return false;
+    b.mesh.set(mesh);
+    il::call(mesh, "MarkDynamic");
+    b.plain.set(ownCopy(Clear)), b.edge.set(ownCopy(Edge));
+    if (!il::alive(b.plain.object) || !il::alive(b.edge.object)) return false;
+    b.object.set(shell("leet glass shards", mesh, {b.plain.object, b.edge.object}));
+    return il::alive(b.object.object);
+}
+
+static Object* softImage() {
+    if (il::alive(soft.object)) return soft.object;
+    static constexpr int wide = 64;
+    int size = wide, rgba = 4, keep = 32;
+    bool mips = false, linear = false, sealed = true, ok = false;
+    Object* made = il::create(engineClass("Texture2D"));
+    if (made) il::call(made, ".ctor", {&size, &size, &rgba, &mips, &linear}, "Int32,Int32,TextureFormat,Boolean,Boolean", &ok);
+    Object* raw = ok ? il::newArray(il::cls("System", "Byte"), wide * wide * 4) : nullptr;
+    if (!raw) return nullptr;
+    auto* out = (uint8_t*)raw + 0x20;
+    for (int y = 0; y < wide; y++)
+        for (int x = 0; x < wide; x++, out += 4) {
+            float dx = (x + 0.5f) / wide * 2 - 1, dy = (y + 0.5f) / wide * 2 - 1, away = std::min(1.f, dx * dx + dy * dy);
+            out[0] = out[1] = out[2] = 255, out[3] = (uint8_t)(255 * (1 - away) * (1 - away));
+        }
+    il::call(made, "LoadRawTextureData", {raw}, "Byte[]", &ok);
+    if (ok) il::call(made, "Apply", {&mips, &sealed}, "Boolean,Boolean", &ok);
+    if (!ok) return nullptr;
+    il::call(made, "set_hideFlags", {&keep});
+    soft.set(made);
+    return made;
+}
+
+static Object* puffMesh() {
+    if (il::alive(puff.object)) return puff.object;
+    Sheet s;
+    cut::Dice dice(5);
+    for (int i = 0; i < 7; i++) {
+        Vec3 at{dice.range(-0.5f, 0.5f), dice.range(-0.45f, 0.45f), dice.range(-0.1f, 0.1f)};
+        float half = dice.range(0.3f, 0.6f), turn = dice.range(0, 1.5f), c = std::cos(turn) * half, d = std::sin(turn) * half;
+        Vec3 p[4] = {at + Vec3{-c + d, -d - c, 0}, at + Vec3{c + d, d - c, 0}, at + Vec3{c - d, d + c, 0}, at + Vec3{-c - d, -d + c, 0}};
+        static constexpr Vec2 corner[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        for (auto t : {std::array<int, 3>{0, 2, 1}, std::array<int, 3>{0, 3, 2}}) {
+            size_t first = s.uv.size();
+            s.triangle(0, p[t[0]], p[t[1]], p[t[2]], {0, 0.7f, -0.7f});
+            for (int k = 0; k < 3; k++) s.uv[first + k] = corner[t[k]];
+        }
+    }
+    int keep = 32;
+    Object* made = meshOf(s);
+    if (made) il::call(made, "set_hideFlags", {&keep});
+    puff.set(made);
+    return made;
+}
+
+static void startMist(Slot& b) {
+    if (!il::alive(b.cloud.object) || !il::alive(b.haze.object)) {
+        destroy(b.haze.object), b.haze.set(nullptr);
+        Object *mesh = puffMesh(), *image = softImage();
+        if (!mesh || !image) return;
+        b.haze.set(ownCopy(Dust));
+        if (!il::alive(b.haze.object)) return;
+        il::call(b.haze.object, "SetTexture", {il::str("_BaseMap"), image}, "String,Texture");
+        b.cloud.set(shell("leet glass dust", mesh, {b.haze.object}));
+    }
+    b.misty = il::alive(b.cloud.object);
+    fade(b.haze.object, Dust, 0);
+    show(b.cloud, true);
+}
+
+static void drift(Slot& b, float room, const Pose& eye) {
+    if (!b.misty) return;
+    if (b.age > mist) {
+        b.misty = false;
+        return show(b.cloud, false);
+    }
+    float part = b.age / mist, size = room * (0.35f + 0.75f * std::sqrt(part));
+    Vec3 at = b.swarm.origin + Vec3{0, -0.35f * part * room, 0}, scale{size, size, size};
+    Quat turn = eye.turn;
+    Object* t = transformOf(b.cloud.object);
+    il::call(t, "SetPositionAndRotation", {&at, &turn});
+    il::call(t, "set_localScale", {&scale});
+    fade(b.haze.object, Dust, (1 - part) * (1 - part) * std::min(1.f, b.age * 25));
+}
+
+static bool ray(Vec3 from, Vec3 way, float range, Vec3& point, Vec3& normal) {
+    struct { Vec3 point, normal; uint32_t face; float distance; Vec2 uv; int32_t collider; int32_t spare[4]; } hit{};
+    int mask = 1 | 1 << 24 | 1 << 15 | 1 << 18;
+    if (!il::value(il::callStatic(engineClass("Physics"), "Raycast", {&from, &way, &hit, &range, &mask}, "Vector3,Vector3,RaycastHit,Single,Int32"), false)) return false;
+    point = hit.point, normal = hit.normal;
     return true;
 }
 
-void burst(const Flat& flat, const Pose& pose, cut::P hit, Vec3 push, float force, uint32_t seed, bool open, int wanted) {
+static float groundUnder(Vec3 at, Vec3 speed, float otherwise) {
+    Vec3 point, normal, down{0, -1, 0};
+    if (ray(at + Vec3{speed.x * 0.35f, 0.05f, speed.z * 0.35f}, down, 40, point, normal) || ray(at, down, 40, point, normal)) return point.y;
+    return otherwise;
+}
+
+static bool start(Slot& b) {
+    Sheet now = b.swarm.posed();
+    now.uv = b.swarm.base.uv;
+    now.faces = std::move(b.swarm.base.faces);
+    il::call(b.mesh.object, "Clear");
+    if (!fill(b.mesh.object, now)) return false;
+    b.points.set(pointsOf(now.points)), b.normals.set(pointsOf(now.normals));
+    il::call(transformOf(b.object.object), "set_position", {&b.swarm.origin});
+    fade(b.plain.object, b.look, 1), fade(b.edge.object, Edge, 1);
+    show(b.object, true);
+    b.shown = true;
+    return b.points.object && b.normals.object;
+}
+
+void burst(const Site& site, const Pose& pose, const Blow& blow) {
     if (!look(Clear)) return;
-    Burst& b = spare();
-    b.look = open ? Clear : Tinted;
-    b.age = 0, b.rest = 0, b.active = true, b.rang = false;
-    b.swarm = swarmOf(flat, pose, hit, push, force, seed, open, wanted);
-    if (b.swarm.shards.empty() || !show(b)) stop(b);
+    Slot& b = spare(site.make == cut::Make::Plain ? blow.wanted * 3 : 300);
+    b.look = blow.open ? Clear : Tinted;
+    b.age = b.rang = 0, b.falls = 0, b.landed = {}, b.active = true;
+    b.swarm = swarmOf(site, pose, blow);
+    if (b.swarm.shards.empty() || !ready(b) || !start(b)) return stop(b);
+    Vec3 point, normal;
+    if (blow.open && ray(b.swarm.origin + blow.push * 0.15f, blow.push, 6, point, normal) && std::fabs(normal.y) < 0.5f) b.swarm.walled = true, b.swarm.wall = point, b.swarm.wallFace = normal;
+    b.swarm.floor = groundUnder(b.swarm.origin, blow.push * blow.force, b.swarm.origin.y - 1);
+    startMist(b);
 }
 
-static void askFloor(Shard& s) {
-    s.asked = true;
-    struct { Vec3 point, normal; uint32_t face; float distance; Vec2 uv; int32_t collider; int32_t spare[4]; } hit{};
-    Vec3 from = s.at + Vec3{s.speed.x * 0.4f, 0.05f, s.speed.z * 0.4f}, downward{0, -1, 0};
-    float farness = 40;
-    int mask = 1 | 1 << 24 | 1 << 15 | 1 << 18;
-    if (il::value(il::callStatic(engineClass("Physics"), "Raycast", {&from, &downward, &hit, &farness, &mask}, "Vector3,Vector3,RaycastHit,Single,Int32"), false)) s.floor = hit.point.y;
-    else if (il::value(il::callStatic(engineClass("Physics"), "Raycast", {&s.at, &downward, &hit, &farness, &mask}, "Vector3,Vector3,RaycastHit,Single,Int32"), false)) s.floor = hit.point.y;
+static void askFloors(Swarm& w, int& asks) {
+    for (auto& c : w.clumps) {
+        if (asks <= 0) return;
+        if (c.asked) continue;
+        asks--, c.asked = true;
+        c.floor = groundUnder(c.at, c.speed, w.floor);
+    }
+    for (auto& s : w.shards) {
+        if (asks <= 0) return;
+        if (s.asked || s.chip || s.clump >= 0) continue;
+        asks--, s.asked = true;
+        Vec3 point, normal;
+        if (ray(s.at + Vec3{0, 0.25f, 0}, {0, -1, 0}, 40, point, normal) && point.y < s.floor + 0.3f) {
+            if (std::fabs(point.y - s.floor) > 0.02f) s.still = s.down = false;
+            s.floor = point.y;
+        }
+    }
 }
 
-static void run(Burst& b, float dt, int& asks) {
+static void ring(Slot& b, const Pose& eye) {
+    if (!b.landed.count || b.falls >= 7 || b.age - b.rang < 0.17f) return;
+    if (length(b.landed.at - eye.at) < 45) {
+        float loud = std::clamp(0.22f + b.landed.size * 0.9f + b.landed.count * 0.03f, 0.2f, 1.f);
+        play(Noise::Fall, b.landed.at, b.falls ? loud * 0.7f : loud, std::clamp(b.landed.size * 2, 0.2f, 1.6f));
+    }
+    b.falls++, b.rang = b.age, b.landed = {};
+}
+
+static void run(Slot& b, float dt, int& asks, const Pose& eye) {
     b.age += dt;
     if (b.age > life || !il::alive(b.object.object) || !il::alive(b.mesh.object)) return stop(b);
-    if (b.age > life - fading) fade(b.material.object, b.look, (life - b.age) / fading);
-    if (b.rest == (int)b.swarm.shards.size()) return;
-    b.rest = 0;
-    int landed = 0;
-    for (auto& s : b.swarm.shards) {
-        if (!s.asked && asks > 0) asks--, askFloor(s);
-        if (s.still) {
-            b.rest++;
-            continue;
-        }
-        glide(s, dt);
-        if (s.at.y < b.swarm.origin.y - 60) s.still = true;
-        landed += s.bounced || s.down;
+    bool nearby = length(b.swarm.origin - eye.at) < farthest;
+    if (nearby != b.shown) show(b.object, b.shown = nearby);
+    drift(b, std::max(0.25f, 0.5f * b.swarm.reach), eye);
+    if (b.age > life - fading) {
+        float left = (life - b.age) / fading;
+        fade(b.plain.object, b.look, left), fade(b.edge.object, Edge, left);
     }
-    if (!b.rang && landed * 5 > (int)b.swarm.shards.size()) {
-        b.rang = true;
-        play(Noise::Tinkle, {b.swarm.origin.x, b.swarm.shards[0].floor > -1e20f ? b.swarm.shards[0].floor : b.swarm.origin.y, b.swarm.origin.z}, 0.6f);
-    }
-    fill(b.mesh.object, b.swarm.posed(), false);
+    if (b.swarm.resting()) return;
+    askFloors(b.swarm, asks);
+    b.swarm.step(dt, b.landed);
+    ring(b, eye);
+    b.swarm.pose((Vec3*)((char*)b.points.object + 0x20), (Vec3*)((char*)b.normals.object + 0x20));
+    il::call(b.mesh.object, "set_vertices", {b.points.object});
+    il::call(b.mesh.object, "set_normals", {b.normals.object});
     il::call(b.mesh.object, "RecalculateBounds");
 }
 
-void fly(float dt) {
-    int asks = 12;
+static void walk(Vec3 eye) {
+    static Vec3 last;
+    float moved = std::hypot(eye.x - last.x, eye.z - last.z);
+    if (moved < 0.6f) return;
+    last = eye;
+    if (moved > 4) return;
+    int under = 0;
+    Vec3 at = eye;
+    for (auto& b : pool) {
+        if (!b.active || length(b.swarm.origin - eye) > 12) continue;
+        for (auto& s : b.swarm.shards) {
+            float high = eye.y - s.at.y;
+            if (!s.still || high < 0.5f || high > 2.2f || std::hypot(s.at.x - eye.x, s.at.z - eye.z) > 0.34f) continue;
+            under += s.chip ? 1 : 3, at = s.at;
+        }
+    }
+    if (under) play(Noise::Crunch, at, std::clamp(0.2f + under * 0.035f, 0.2f, 0.8f));
+}
+
+void fly(float dt, const Pose& eye) {
+    int asks = mostAsks;
     dt = std::min(dt, 0.05f);
+    if (dt <= 0) return;
     for (auto& b : pool)
-        if (b.active) run(b, dt, asks);
+        if (b.active) run(b, dt, asks, eye);
+    walk(eye.at);
 }
 }

@@ -260,6 +260,7 @@ static void gauge(float level, unsigned rgb) {
     centered(x + 10, low + 16, "Measures", 11, tone(0xA8A8A8));
 }
 
+static bool owned(const View& v, int glass) { return v.glasses >> glass & 1; }
 static bool untouched() { return now.mix.volume() <= 0 && !now.mix.ice && !now.pour.begun; }
 
 static Hand handOf() {
@@ -280,7 +281,10 @@ static void pourScene(const View& v, const Hand& hand, float dt) {
     if (!hand.down) armed = true;
     const Bottle* b = now.bottle >= 0 ? &bottles()[now.bottle] : nullptr;
     const GlassInfo& g = glassInfo[now.mix.glass];
-    bool ready = b && (leftOf(v, now.bottle) > (int)now.pour.level || now.pour.begun);
+    if (untouched() && !owned(v, now.mix.glass))
+        for (int i = GlassCount - 1; i >= 0; i--)
+            if (owned(v, i)) now.mix.glass = (Glass)i;
+    bool ready = b && owned(v, now.mix.glass) && (leftOf(v, now.bottle) > (int)now.pour.level || now.pour.begun);
     drawGlass(now.mix, b ? b->part : -1, now.pour.level);
     if (!ready) return armed = false, void();
     float rim = g.radius[11] * glassScale * G, shake = now.pour.begun ? tremor(now.pour.time, now.seed) : 0;
@@ -347,20 +351,21 @@ static void blendScene(const Hand& hand, float dt) {
     if (now.blend.progress >= 0.999f) now.mix.blend = evenness(now.blend), now.phase = Pouring, now.pace = 0;
 }
 
-static void glassRow() {
+static void glassRow(const View& v) {
     if (!untouched()) return;
-    centered(textX, 112, "Choose a glass", 13, tone(0xFFFFFF));
+    centered(textX, 112, v.glasses ? "Choose a glass" : "You have no glass. Gas stations and the boutique sell them.", 13, tone(0xFFFFFF));
     ImDrawList* d = ImGui::GetWindowDrawList();
     for (int i = 0; i < GlassCount; i++) {
         float x = sceneX + 20 + i * 91.f;
         ImGui::SetCursorScreenPos(inside(x, 128));
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##glass", {85 * G, 96 * G})) now.mix.glass = (Glass)i;
+        if (ImGui::InvisibleButton("##glass", {85 * G, 96 * G}) && owned(v, i)) now.mix.glass = (Glass)i;
         ImGui::PopID();
-        bool lit = now.mix.glass == i;
-        d->AddRectFilled(inside(x, 128), inside(x + 85, 224), lit ? tone(0x278218, 0.75f) : tone(0x000000, ImGui::IsItemHovered() ? 0.5f : 0.3f), 4 * G);
-        picture(std::string("art_glass_") + glassInfo[i].key, inside(x + 6, 129), inside(x + 79, 202));
-        centered(x + 42.5f, 212, glassInfo[i].name, 11, tone(0xFFFFFF));
+        bool lit = now.mix.glass == i && owned(v, i);
+        float strong = owned(v, i) ? 1.f : 0.28f;
+        d->AddRectFilled(inside(x, 128), inside(x + 85, 224), lit ? tone(0x278218, 0.75f) : tone(0x000000, ImGui::IsItemHovered() && owned(v, i) ? 0.5f : 0.3f), 4 * G);
+        picture(std::string("art_glass_") + glassInfo[i].key, inside(x + 6, 129), inside(x + 79, 202), strong);
+        centered(x + 42.5f, 212, glassInfo[i].name, 11, tone(owned(v, i) ? 0xFFFFFF : 0x808080));
     }
 }
 
@@ -369,6 +374,7 @@ static void hint(const View& v) {
     if (now.bottle >= 0) text = bottles()[now.bottle].part == Lime ? "Hold the mouse to squeeze, let go on a green line" : "Hold the mouse to pour, let go on a green line";
     if (now.mix.room() < 0.25f) text = "The glass is full";
     if (now.pour.begun) text = now.pour.away >= 1 ? "You are missing the glass" : "Keep it over the glass";
+    if (!owned(v, now.mix.glass)) text = "You need a glass to pour into";
     if (!v.matched) text = "Custom items are off right now, see the mod settings";
     centered(textX, 625, text, 13, tone(now.pour.begun && now.pour.away >= 1 ? 0xE05A4A : 0xFFFFFF));
 }
@@ -517,7 +523,7 @@ static void scene(const View& v, bool live) {
         Hand hand = handOf();
         if (!botDrives(hand, dt) && !live) hand.down = false;
         if (now.phase == Blending) blendScene(hand, dt);
-        else pourScene(v, hand, dt), glassRow(), hint(v);
+        else pourScene(v, hand, dt), glassRow(v), hint(v);
     }
     ImGui::PopClipRect();
 }

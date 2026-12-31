@@ -1,5 +1,6 @@
 #include "servers.hpp"
 #include "il2cpp.hpp"
+#include "worlds.hpp"
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -98,7 +99,33 @@ void setOpen(bool value) {
 void update(int index, const Server& server) {
     std::lock_guard g(lock);
     if (index < 0 || index >= (int)all.size()) return;
+    bool same = all[index].slot == server.slot;
     all[index] = server;
+    save();
+    if (index == current) worlds::setRules(worlds::active(), server);
+    else if (same) worlds::setRules(saves[server.slot].world, server);
+}
+
+Rules rulesOf(const Server& server) {
+    std::lock_guard g(lock);
+    Rules rules = server;
+    worlds::rulesOf(saves[server.slot].world, rules);
+    return rules;
+}
+
+void follow(const Rules& rules) {
+    std::lock_guard g(lock);
+    int at = current;
+    if (at < 0 || at >= (int)all.size() || (Rules&)all[at] == rules) return;
+    (Rules&)all[at] = rules;
+    save();
+}
+
+void settled(int index, const Rules& rules) {
+    std::lock_guard g(lock);
+    if (index < 0 || index >= (int)all.size()) return;
+    (Rules&)all[index] = rules;
+    all[index].paid = true;
     save();
 }
 
@@ -130,6 +157,13 @@ static bool pick(int index, Server& out) {
     return true;
 }
 
+Rules running() {
+    Server s;
+    pick(current, s);
+    worlds::rulesOf(worlds::active(), s);
+    return s;
+}
+
 static Object* lobbyObject() { return il::singleton(il::cls("ScheduleOne.Networking", "Lobby")); }
 static Object* loader() { return il::singleton(il::cls("ScheduleOne.Persistence", "LoadManager")); }
 static Class* matchmaking() { return il::cls("Steamworks", "SteamMatchmaking"); }
@@ -139,6 +173,15 @@ static uint64_t lobbyId() { Object* l = lobbyObject(); return l ? il::value(il::
 static std::string lobbyData(uint64_t lobby, const char* key) { return il::text(il::callStatic(matchmaking(), "GetLobbyData", {&lobby, il::str(key)})); }
 static void setLobbyData(uint64_t lobby, const char* key, const std::string& value) {
     il::callStatic(matchmaking(), "SetLobbyData", {&lobby, il::str(key), il::str(value)});
+}
+
+std::string shared(const char* key) {
+    uint64_t lobby = lobbyId();
+    return lobby ? lobbyData(lobby, key) : "";
+}
+
+void share(const char* key, const std::string& value) {
+    if (uint64_t lobby = lobbyId()) setLobbyData(lobby, key, value);
 }
 
 static std::string rulesText(const Server& s) {
@@ -184,7 +227,7 @@ static Object* saveInfo(int slot) {
     return slot >= 0 && slot < (int)infos.size() ? infos[slot] : nullptr;
 }
 
-static std::filesystem::path slotFolder(int slot) {
+std::filesystem::path slotFolder(int slot) {
     Object* manager = il::singleton(il::cls("ScheduleOne.Persistence", "SaveManager"));
     std::string root = manager ? il::text(il::call(manager, "get_UserSavePath")) : "";
     if (root.empty()) return {};
@@ -223,13 +266,24 @@ static bool createWorld(const Server& s) {
     il::call(il::get<Object*>(setup, "InputField", nullptr), "set_text", {il::str(clean(s.name))});
     il::call(il::get<Object*>(setup, "SkipIntroToggle", nullptr), "set_isOn", {&skip});
     il::call(setup, "StartGame", {}, nullptr, &ok);
+    if (ok) worlds::created();
     return ok;
 }
 
-void host(int index) {
+static bool askFirst(int index) {
+    Server s;
+    std::error_code e;
+    if (!pick(index, s) || saveInfo(s.slot)) return false;
+    auto folder = slotFolder(s.slot);
+    if (folder.empty() || std::filesystem::exists(folder, e) || !worlds::ask(s.slot, s.name, s, s.paid ? 0 : (float)s.bonus, index)) return false;
+    shown = false;
+    return true;
+}
+
+void host(int index, bool ready) {
     std::lock_guard g(lock);
-    queue.push_back([index] {
-        if (phase || !menuNow) return;
+    queue.push_back([index, ready] {
+        if (phase || !menuNow || (!ready && askFirst(index))) return;
         target = index;
         phase = 1;
         since = GetTickCount();
@@ -251,6 +305,7 @@ void join(uint64_t lobby) {
 static void stop(const std::string& why) {
     phase = 0;
     target = -1;
+    worlds::forget();
     say(why);
 }
 
@@ -284,6 +339,7 @@ static void advance() {
         ok = createWorld(s);
         if (!ok) {
             phase = 0;
+            worlds::forget();
             if (note() == "Creating the lobby") say("Could not create a new world in that slot.");
             return;
         }
@@ -300,8 +356,9 @@ static void scanSaves() {
     std::vector<Slot> next(5);
     std::error_code e;
     for (int i = 0; i < 5; i++) {
-        if (Object* info = saveInfo(i)) next[i] = {true, il::text(il::get<Object*>(info, "OrganisationName", nullptr)), il::get<float>(info, "Networth", 0.f)};
-        else if (auto folder = slotFolder(i); folder.empty() || std::filesystem::exists(folder, e)) next[i] = {true, "Unreadable save", 0};
+        if (Object* info = saveInfo(i)) next[i] = {true, il::text(il::get<Object*>(info, "OrganisationName", nullptr)), il::get<float>(info, "Networth", 0.f), {}};
+        else if (auto folder = slotFolder(i); folder.empty() || std::filesystem::exists(folder, e)) next[i] = {true, "Unreadable save", 0, {}};
+        if (next[i].used) next[i].world = worlds::keyFor(i);
     }
     std::lock_guard g(lock);
     saves = std::move(next);
@@ -541,7 +598,8 @@ void worldTick(void* local, bool hosting) {
     Server s;
     if (GetTickCount() - last < 1000) return;
     last = GetTickCount();
-    if (!pick(current, s)) {
+    bool serving = pick(current, s);
+    if (!worlds::rulesOf(worlds::active(), s) && !serving) {
         shield = false;
         return;
     }
@@ -550,10 +608,9 @@ void worldTick(void* local, bool hosting) {
         logf("servers: friendly fire rule %s", originalImpact ? "ok" : "failed");
     }
     shield = !s.hurt && originalImpact;
-    publish(s);
-    widenTransport(s.limit);
+    if (serving) publish(s), widenTransport(s.limit);
     for (Object* p : players()) {
-        if (p == local) continue;
+        if (p == local || !serving) continue;
         std::string code = il::text(il::call(p, "get_PlayerCode"));
         uint64_t id = std::strtoull(code.c_str(), nullptr, 10);
         if (!id) continue;
@@ -565,7 +622,7 @@ void worldTick(void* local, bool hosting) {
             float level = s.police ? 1.f : 0.f;
             il::call(law, "SetInternalIntensity", {&level});
         }
-    if (s.bonus > 0 && !s.paid && GetTickCount() - entered > 15000) {
+    if (serving && s.bonus > 0 && !s.paid && GetTickCount() - entered > 15000) {
         float amount = (float)s.bonus, one = 1;
         bool ok = false;
         il::call(il::singleton(il::cls("ScheduleOne.Money", "MoneyManager")), "CreateOnlineTransaction", {il::str("Starting money"), &amount, &one, il::str("")}, nullptr, &ok);
@@ -582,8 +639,7 @@ float uiScale(float height) {
 }
 
 float timeSpeed() {
-    Server s;
-    return pick(current, s) ? s.time : 1.f;
+    return running().time;
 }
 
 void demo() {
@@ -593,7 +649,7 @@ void demo() {
     given = true;
     shown = GetEnvironmentVariableA("LEET_SERVERS", nullptr, 0) > 0;
     std::lock_guard g(lock);
-    saves = {{true, "Hyland Farms", 48200}, {true, "Test world", 900}, {true, "Night Shift", 12500}, {}, {}};
+    saves = {{true, "Hyland Farms", 48200, {}}, {true, "Test world", 900, {}}, {true, "Night Shift", 12500, {}}, {}, {}};
     people = {{11, "Avery"}, {12, "Jordan"}, {13, "Mason"}, {14, "Quinn"}, {15, "Riley"}, {16, "Sam"}};
     lobbies = {{1, "Mason", "Mason's block", "No friendly fire, 2.0x time", 5, 8}, {2, "Riley", "Riley's game", "", 0}};
     Server a;

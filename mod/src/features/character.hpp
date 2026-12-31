@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -49,6 +50,10 @@ Extras unpackExtras(const std::string& text);
 std::string pack(const Look& look);
 bool unpack(const std::string& text, Look& out);
 
+using Lines = std::vector<std::pair<std::string, std::string>>;
+Lines readLines(const std::filesystem::path& path);
+bool writeLines(const std::filesystem::path& path, const Lines& lines);
+
 struct Saved { std::string name; Look look; };
 std::vector<Saved> loadLooks();
 bool saveLooks(const std::vector<Saved>& all);
@@ -82,7 +87,7 @@ struct Shown {
     std::string note;
     bool canUndo = false, canRedo = false, placeholder = false;
 };
-enum class Ask { None, Save, Cancel, Undo, Redo, Reset, Keep, Load, Drop };
+enum class Ask { None, Save, Cancel, Undo, Redo, Reset, Keep, Load, Drop, Rename };
 struct Answer {
     Ask ask = Ask::None;
     int index = 0;

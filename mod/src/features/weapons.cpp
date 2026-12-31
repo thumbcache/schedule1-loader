@@ -10,7 +10,7 @@
 #include <fstream>
 
 namespace weapons {
-static const char* const version = "guns3+clothes1+drinks1+drugs1";
+static const char* const version = "guns3+clothes1+drinks1+drugs1+attach2+meds1+goods2";
 static std::atomic<bool> on{true}, replaceAsked{false};
 static std::mutex lock;
 static std::string noteText, whyText;

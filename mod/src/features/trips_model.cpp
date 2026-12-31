@@ -48,7 +48,21 @@ static float ramp(float a, float b, float v) {
 }
 static float capped(float sum) { return sum / std::cbrt(1 + sum * sum * sum); }
 static void mix(float& to, float add) { to = 1 - (1 - to) * (1 - unit(add)); }
+static float together(std::initializer_list<float> parts) {
+    float sum = 0;
+    for (float v : parts) mix(sum, v);
+    return sum;
+}
+static float eased(float sum, float most) { return sum <= most ? 1 : (most + (sum - most) * 0.25f) / sum; }
+static void limit(std::initializer_list<float*> parts, float most) {
+    float sum = 0;
+    for (float* v : parts) sum += std::fabs(*v);
+    float k = eased(sum, most);
+    for (float* v : parts) *v *= k;
+}
 static float usable(float v, float most) { return std::isfinite(v) ? std::clamp(v, 0.f, most) : 0; }
+
+static float rushOf(float strength) { return std::clamp((strength - 0.15f) * 1.1f, 0.f, 2.f); }
 
 bool isDrink(Kind kind) { return kind == Kind::Beer || kind == Kind::Wine || kind == Kind::Spirit || kind == Kind::Cocktail; }
 
@@ -67,10 +81,12 @@ bool Screen::any() const {
 }
 
 void Trip::take(const Dose& dose) {
-    float power = usable(dose.strength, 1.5f) * usable(dose.amount, 4);
+    float power = usable(dose.strength, isDrink(dose.kind) ? 2.2f : 1.5f) * usable(dose.amount, 4);
     if (power <= 0 || (int)dose.kind < 0 || dose.kind >= Kind::Count) return;
     if (isDrink(dose.kind)) {
-        gut = std::min(gut + power * proof(dose.kind), mostGut);
+        float more = power * proof(dose.kind), quick = rushOf(dose.strength);
+        rush = (rush * gut + quick * more) / std::max(gut + more, 0.001f);
+        gut = std::min(gut + more, mostGut);
         return;
     }
     Course c = courseOf(dose.kind);
@@ -84,7 +100,7 @@ void Trip::step(float dt) {
     clock += dt;
     for (Hit& h : hits) h.age += dt;
     std::erase_if(hits, [](const Hit& h) { return h.age > h.wait + h.rise + h.hold + h.fall; });
-    float moved = gut * (1 - std::exp(-dt * absorb));
+    float moved = gut * (1 - std::exp(-dt * absorb * (0.75f + rush)));
     gut = gut < 0.0005f ? 0 : gut - moved;
     blood = std::clamp(blood + moved - dt * sobering * (gut > 0.02f ? 0.25f : 1), 0.f, mostBlood);
     worst = std::max(worst, blood);
@@ -98,7 +114,7 @@ void Trip::step(float dt) {
 
 void Trip::clear() {
     hits.clear();
-    gut = blood = worst = ache = blackout = blackRest = 0;
+    gut = rush = blood = worst = ache = blackout = blackRest = 0;
 }
 
 float Trip::level(Kind kind) const {
@@ -142,6 +158,9 @@ Screen Trip::screen(float strength, bool gentle) const {
     float turn = 0.03f * s.sway + 0.055f * ramp(0.35f, 1, beer);
     s.roll = turn * (std::sin(clock * 0.62f) * 0.7f + std::sin(clock * 0.37f + 1.3f) * 0.3f);
 
+    limit({&s.sway, &s.blur, &s.breathe, &s.trails, &s.melt, &s.fold, &s.away, &s.twin}, 3.2f);
+    limit({&s.warm, &s.sharp, &s.harsh, &s.glow, &s.lift, &s.pattern, &s.hue, &s.flood, &s.pulse, &s.tunnel, &s.dim}, 3.8f);
+
     float all = unit(strength), warps = gentle ? 0.3f : 1;
     for (float* v : {&s.blur, &s.warm, &s.sharp, &s.tunnel, &s.harsh, &s.glow, &s.lift, &s.pattern, &s.hue, &s.dim, &s.black, &s.ache, &s.depth, &s.flood}) *v *= all;
     for (float* v : {&s.roll, &s.sway, &s.breathe, &s.melt, &s.away, &s.twin, &s.trails}) *v *= all * warps;
@@ -156,18 +175,18 @@ Body Trip::body(float strength, bool gentle) const {
     Body b;
     float all = unit(strength);
     if (all <= 0) return b;
-    float beer = drunk(), ket = level(Kind::Ketamine), fast = std::max(level(Kind::Cocaine), level(Kind::Meth)), high = std::max({level(Kind::Weed), level(Kind::Hash), level(Kind::Edible)});
-    float mind = std::max(level(Kind::Lsd), level(Kind::Mushroom)), dmt = level(Kind::Dmt), loose = ramp(0.15f, 1, beer) + ket * 0.35f + high * 0.12f;
-    float size = all * (gentle ? 0.4f : 1) * std::min(loose, 1.f);
+    float beer = drunk(), ket = level(Kind::Ketamine), fast = together({level(Kind::Cocaine), level(Kind::Meth)}), high = together({level(Kind::Weed), level(Kind::Hash), level(Kind::Edible), level(Kind::Vape) * 0.7f});
+    float mind = together({level(Kind::Lsd), level(Kind::Mushroom)}), mdma = level(Kind::Mdma), dmt = level(Kind::Dmt), loose = ramp(0.15f, 1, beer) + ket * 0.35f + high * 0.12f;
+    float size = all * (gentle ? 0.4f : 1) * (loose <= 1 ? loose : std::min(1 + (loose - 1) * 0.4f, 1.3f));
     b.yaw = size * 2.4f * (std::sin(clock * 0.83f) * 0.65f + std::sin(clock * 0.47f + 2) * 0.35f);
     b.pitch = size * 1.2f * std::sin(clock * 0.59f + 0.7f);
     b.drift = all * (gentle ? 0.4f : 1) * ramp(0.25f, 1, beer) * (std::sin(clock * 0.9f) * 0.7f + std::sin(clock * 0.53f + 4) * 0.3f);
     b.stumble = gentle ? 0 : all * ramp(0.6f, 1, beer);
     b.speed = 1 + all * (0.1f * fast - 0.32f * ket - 0.08f * high - 0.2f * ramp(0.4f, 1, beer) - 0.06f * hangover());
     b.speed = std::clamp(b.speed, 0.6f, 1.12f);
-    b.heart = all * std::max({fast * 0.55f, dmt * 0.6f, ket * 0.3f, mind * 0.2f, level(Kind::Mdma) * 0.3f});
-    b.beat = std::clamp(1 + 0.45f * fast + 0.35f * dmt + 0.15f * level(Kind::Mdma) - 0.25f * ket, 0.7f, 1.5f);
-    b.muffled = all > 0.05f && std::max({ket, dmt, mind * 0.9f, ramp(0.5f, 0.9f, beer)}) > 0.45f;
+    b.heart = all * std::min(together({fast * 0.55f, dmt * 0.6f, ket * 0.3f, mind * 0.2f, mdma * 0.3f}), 0.85f);
+    b.beat = std::clamp(1 + 0.45f * fast + 0.35f * dmt + 0.15f * mdma - 0.25f * ket, 0.7f, 1.5f);
+    b.muffled = all > 0.05f && together({ket, dmt, mind * 0.9f, ramp(0.5f, 0.9f, beer)}) > 0.45f;
     return b;
 }
 }

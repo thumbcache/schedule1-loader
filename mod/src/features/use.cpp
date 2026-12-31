@@ -1,10 +1,16 @@
 #include "drugs_model.hpp"
+#include "goods.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
 #include "module.hpp"
+#include "servers.hpp"
+#include "style.hpp"
 #include "use_models.hpp"
 #include "use_play.hpp"
 #include "use_stage.hpp"
+#include "use_swig.hpp"
+#include "use_treat.hpp"
+#include "swig.hpp"
 #include <atomic>
 
 namespace use {
@@ -26,11 +32,15 @@ static Play play;
 static Tracker tracker;
 static Tilt tilt;
 static Order order;
+static Swigger swigger;
+static substances::Swallow swallow;
 static Product product;
 static substances::Dose following;
 static il::Held camera;
 static std::atomic<bool> busy{false};
 static bool open, tilted, demoing;
+static bool pressed[2];
+static std::atomic<float> hint{0};
 static float followDelay;
 static int begunSlot = -1;
 
@@ -85,7 +95,7 @@ static void landed() {
     if (!there) return;
     if (now.taken) now.taken();
     else if (slot) removeOne(inventory, slot);
-    substances::hit(now.dose);
+    if (!treat::plain(now.dose.item)) substances::hit(now.dose);
 }
 
 static bool overridden(Object* c) {
@@ -123,7 +133,10 @@ static void straighten() {
 }
 
 static void finish(bool armsTaken) {
+    hint = 0;
     play.stop();
+    swigger.stop();
+    swallow = {};
     straighten();
     stage::end(armsTaken);
     order = {};
@@ -143,15 +156,23 @@ static Block blocked(const Frame& f, Object* held) {
     return Free;
 }
 
+static std::string trayFor() {
+    std::vector<std::string> ids;
+    for (Object* slot : carried(inventoryOf()))
+        if (Object* item = itemIn(slot)) ids.push_back(inv::idOf(item));
+    return goods::pickTray(ids, goods::chosenTray());
+}
+
 static bool begin(const substances::Dose& dose) {
     Look look = lookFor(dose);
+    if (look.way == substances::Way::Snort && !demoing) look.tray = trayFor();
     drugs::Model model;
     bool known = !demoing && drugs::modelOf(dose.item, model);
     bool worn = known && wear(look, model.mesh, {model.r, model.g, model.b});
     if (!play.start(look)) return false;
-    busy = true;
+    busy = pressed[0] = pressed[1] = true;
     begunSlot = demoing ? -1 : slotOf(inventoryOf());
-    if (!demoing) stage::begin(look, worn ? &model : nullptr);
+    if (!demoing) stage::begin(play.look(), worn ? &model : nullptr);
     return true;
 }
 
@@ -215,18 +236,87 @@ static void follow(const Frame& f, Object* held, Block block) {
     busy = play.active() || tracker.active();
 }
 
+static bool pushed(const Frame& f, int button) {
+    bool now = f.focused && !f.covered && !f.paused && il::value(il::callStatic(il::cls("ScheduleOne", "GameInput"), "GetButton", {&button}), false);
+    bool edge = now && !pressed[button];
+    pressed[button] = now;
+    return edge;
+}
+
+static void shortenGameWait(Object* p) {
+    Object *animation = il::get<Object*>(p, "consumeAnimation", nullptr), *routine = il::get<Object*>(p, "consumeRoutine", nullptr);
+    if (!il::alive(animation) || !routine) return;
+    float left = play.untilHit();
+    bool ok = false;
+    il::call(p, "StopCoroutine", {routine}, "Coroutine", &ok);
+    if (!ok) return logf("use: the game's wait could not be shortened");
+    il::write(p, "consumingInProgress", false);
+    il::write(animation, "<EffectsApplyDelay>k__BackingField", left);
+    il::call(p, "Consume");
+    il::write(animation, "<EffectsApplyDelay>k__BackingField", product.delay);
+    followDelay = tracker.waited() + left;
+}
+
+static void shortcuts(const Frame& f, Object* held) {
+    bool skip = pushed(f, 0), stop = pushed(f, 1);
+    bool early = play.preparing(), game = tracker.active(), waiting = game && held && il::get<bool>(held, "consumingInProgress", false);
+    hint = early && (!game || waiting) ? 1.f : 0.f;
+    if (!early || (game && !waiting)) return;
+    if (stop) {
+        if (game) il::call(f.inventory, "Reequip");
+        return play.cancel();
+    }
+    if (skip && play.rush() && game) shortenGameWait(held);
+}
+
 static void advance(const Frame& f, Object* held, Block block) {
     bool switched = begunSlot != slotOf(f.inventory);
     if (block == Hard) return finish(holdsWeapon(held) || f.gun);
     if (block == Soft || switched) play.cancel();
+    else shortcuts(f, held);
     Beat beat = play.step(f.dt);
     if (beat.hit) landed();
     if (beat.ended) return finish(false);
     if (!play.active()) return;
     if (play.lowering()) order = {};
     for (int i = 0; i < beat.soundCount; i++) stage::sound(beat.sounds[i]);
+    play.aim(mouthFor(stage::tangent()));
     Scene s = play.scene();
-    stage::show(s);
+    stage::show(s, play.look().mouth);
+    stage::hide(il::call(f.inventory, "get_Equippable"));
+    lean(f.camera, s.view);
+}
+
+static Look lookOf(const substances::Swallow& s) {
+    using substances::Vessel;
+    Look l = lookFor(s.dose);
+    l.way = substances::Way::Drink;
+    l.model = s.vessel == Vessel::Bottle ? Bottle : s.vessel == Vessel::Can ? Can : s.vessel == Vessel::Flask ? Liquor : s.vessel == Vessel::Shot ? ShotGlass : s.vessel == Vessel::Stem ? WineGlass : Tumbler;
+    l.tint = V{float(s.colour >> 16 & 255), float(s.colour >> 8 & 255), float(s.colour & 255)} * (1 / 255.f);
+    return l;
+}
+
+static void swallowed() {
+    int left = swallow.take ? swallow.take() : -1;
+    if (left < 0) return swigger.cancel();
+    swigger.leftNow(left);
+    substances::Dose dose = swallow.dose;
+    dose.amount *= std::min(1 + 0.12f * (swigger.gulps() - 1), 1.6f);
+    substances::hit(dose);
+}
+
+static void swig(const Frame& f, Object* held, Block block) {
+    if (block == Hard) return finish(holdsWeapon(held) || f.gun);
+    if (block == Soft || begunSlot != slotOf(f.inventory)) swigger.cancel();
+    int primary = 0;
+    bool down = f.focused && !f.covered && il::value(il::callStatic(il::cls("ScheduleOne", "GameInput"), "GetButton", {&primary}), false);
+    SwigBeat beat = swigger.step(f.dt, down);
+    for (int i = 0; i < beat.soundCount; i++) stage::sound(beat.sounds[i]);
+    if (beat.swallowed) swallowed();
+    if (beat.ended) return finish(false);
+    swigger.aim(mouthFor(stage::tangent()));
+    Scene s = swigger.scene();
+    stage::show(s, swigger.look().mouth);
     stage::hide(il::call(f.inventory, "get_Equippable"));
     lean(f.camera, s.view);
 }
@@ -238,9 +328,12 @@ static void tick(const Frame& f) {
     Object* held = il::call(f.inventory, "get_Equippable");
     if (!il::alive(held)) held = nullptr;
     Block block = blocked(f, held);
+    stage::eye(f.camera);
     open = block == Free && f.focused;
     follow(f, held, block);
     if (play.active()) advance(f, held, block);
+    else if (swigger.active()) swig(f, held, block);
+    busy = play.active() || swigger.active() || tracker.active();
 }
 
 static void leave() {
@@ -250,6 +343,19 @@ static void leave() {
     camera.set(nullptr);
     stage::leave();
     open = busy = false;
+}
+
+static void draw() {
+    static float shown;
+    ImGuiIO& io = ImGui::GetIO();
+    shown = std::clamp(shown + (hint > 0 ? 1.f : -1.f) * io.DeltaTime * 5, 0.f, 1.f);
+    if (shown <= 0) return;
+    ui::G = servers::uiScale(io.DisplaySize.y);
+    const char* text = "Left click to skip     Right click to put it away";
+    ImVec2 size = ui::measure(text, 14), at{(io.DisplaySize.x - size.x) / 2, io.DisplaySize.y - 128 * ui::G};
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    d->AddText(ui::semi, ui::em(14), {at.x + ui::G, at.y + ui::G}, ui::tone(0, 0.7f * shown), text);
+    d->AddText(ui::semi, ui::em(14), at, ui::tone(0xFFFFFF, shown), text);
 }
 
 static void demo() {
@@ -274,6 +380,18 @@ bool consume(const Dose& dose, std::function<void()> taken) {
     return true;
 }
 bool consuming() { return use::busy; }
+
+bool drink(const Swallow& next) {
+    using namespace use;
+    if (!open || consuming() || next.left <= 0 || demoing) return false;
+    swallow = next;
+    swigger.start(lookOf(next), next.left, next.full, next.abv, next.sealed);
+    busy = true;
+    begunSlot = slotOf(inventoryOf());
+    stage::begin(swigger.look(), nullptr);
+    return true;
+}
+bool drinking() { return use::swigger.active(); }
 }
 
 extern const Module useModule;
@@ -281,5 +399,6 @@ const Module useModule = {
     .name = "Use",
     .tick = use::tick,
     .leave = use::leave,
+    .draw = use::draw,
     .demo = use::demo,
 };

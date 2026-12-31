@@ -1,3 +1,4 @@
+#include "attach_saves.hpp"
 #include "game.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
@@ -11,17 +12,11 @@
 #include <sstream>
 
 namespace weapons {
-struct Entry {
-    std::string place, id;
-    int slot = 0, quantity = 1, value = 0;
-    bool swapped = false;
-};
 struct Place {
     std::string key;
     std::vector<Object*> slots;
     bool lasting = true;
 };
-using Records = std::map<std::string, std::vector<Entry>>;
 
 static bool host, checked, wasSaving;
 static std::string saveKey;
@@ -32,15 +27,8 @@ static std::filesystem::path copyFrom, copyTo;
 static std::filesystem::path recordFile() { return std::filesystem::path(gameDir()) / L"leet-items.ini"; }
 
 static Records readRecords() {
-    Records all;
     std::ifstream f(recordFile());
-    for (std::string line; std::getline(f, line);) {
-        std::istringstream in(line);
-        std::string key;
-        Entry e;
-        if (std::getline(in, key, '\t') && std::getline(in, e.place, '\t') && std::getline(in, e.id, '\t') && in >> e.slot >> e.quantity >> e.value >> e.swapped && donorOf(e.id)) all[key].push_back(e);
-    }
-    return all;
+    return parse(f, [](const std::string& id) { return donorOf(id) != nullptr; });
 }
 
 static bool writeRecords(const Records& all) {
@@ -48,8 +36,7 @@ static bool writeRecords(const Records& all) {
     fresh += L".new";
     {
         std::ofstream f(fresh, std::ios::trunc);
-        for (auto& [key, entries] : all)
-            for (auto& e : entries) f << key << '\t' << e.place << '\t' << e.id << '\t' << e.slot << ' ' << e.quantity << ' ' << e.value << ' ' << e.swapped << '\n';
+        format(all, f);
         f.flush();
         if (!f) return false;
     }
@@ -202,46 +189,78 @@ static void restore() {
     missing = waiting;
 }
 
-static void takeStock() {
-    auto records = readRecords();
-    auto all = places(true);
-    std::map<std::string, int> found;
-    for (auto& p : all)
-        for (Object* slot : p.slots)
-            if (std::string id = idOf(itemIn(slot)); donorOf(id)) found[id]++;
-    int known = 0;
-    for (auto& e : records[saveKey]) {
-        known++;
-        if (e.swapped) {
-            swapped.push_back(e);
-            continue;
-        }
-        bool there = false;
-        for (auto& p : all)
-            if (p.key == e.place && e.slot < (int)p.slots.size() && idOf(itemIn(p.slots[e.slot])) == e.id) there = true;
-        if (there) found[e.id]--;
-        else missing.push_back(e);
+static unsigned long long timeOf(const FILETIME& t) { return (unsigned long long)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+
+static unsigned long long worldTime() {
+    unsigned long long newest = 0;
+    std::error_code e;
+    for (auto it = std::filesystem::recursive_directory_iterator(copyFrom, e); !e && it != std::filesystem::recursive_directory_iterator(); it.increment(e)) {
+        WIN32_FILE_ATTRIBUTE_DATA d{};
+        if (!GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &d) || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        newest = std::max(newest, timeOf(d.ftLastWriteTime));
     }
-    std::erase_if(missing, [&](const Entry& e) { return found[e.id]-- > 0; });
-    logf("weapons: record has %d items, %d missing, %d to swap back", known, (int)missing.size(), (int)swapped.size());
+    return newest;
 }
 
-static void record() {
+static void takeStock() {
+    auto records = readRecords();
+    std::vector<Here> here;
+    for (auto& p : places(true))
+        for (int i = 0; i < (int)p.slots.size(); i++)
+            if (std::string id = idOf(itemIn(p.slots[i])); donorOf(id)) here.push_back({p.key, id, i});
+    Record& mine = records[saveKey];
+    bool cut = mine.stamp != 0;
+    std::vector<Entry> list = current(mine, cut ? worldTime() : 0);
+    Stock stock = compare(list, here);
+    swapped = stock.swapped, missing = stock.missing;
+    logf("weapons: record has %d items, %d missing, %d to swap back%s", (int)list.size(), (int)missing.size(), (int)swapped.size(), cut ? ", the last save was cut short" : "");
+    if (!cut) return;
+    mine = {list, {}, 0};
+    writeRecords(records);
+}
+
+static std::vector<Entry> entriesNow() {
     std::vector<Entry> entries;
     for (auto& p : places(true))
-        for (int i = 0; p.lasting && i < (int)p.slots.size(); i++) {
+        for (int i = 0; p.lasting && p.key != "backpack" && i < (int)p.slots.size(); i++) {
             Object* item = itemIn(p.slots[i]);
-            if (p.key == "backpack") break;
             if (std::string id = item ? idOf(item) : ""; donorOf(id)) entries.push_back(entryOf(p, i, item, id));
         }
     for (auto* list : {&swapped, &missing})
         for (auto& e : *list)
             if (e.place.rfind("session", 0)) entries.push_back(e);
+    return entries;
+}
+
+static std::vector<Entry> noted;
+static bool written;
+
+void savesBefore() {
+    written = false;
+    if (!host || saveKey.empty() || !checked) return;
+    noted = entriesNow();
     auto all = readRecords();
-    if (entries.empty() && !all.count(saveKey)) return;
-    all[saveKey] = entries;
-    if (entries.empty()) all.erase(saveKey);
-    logf("weapons: noted %d custom items for this save, %s", (int)entries.size(), writeRecords(all) ? "ok" : "failed");
+    Record& mine = all[saveKey];
+    if (noted.empty() && mine.kept.empty() && !mine.stamp) return void(written = true);
+    if (mine.stamp) mine.kept = std::vector<Entry>(current(mine, worldTime()));
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    mine.fresh = noted, mine.stamp = timeOf(now);
+    written = writeRecords(all);
+    logf("weapons: noted %d custom items before the save, %s", (int)noted.size(), written ? "ok" : "failed");
+}
+
+static void record() {
+    if (!written) savesBefore();
+    if (!written) return;
+    written = false;
+    auto all = readRecords();
+    auto mine = all.find(saveKey);
+    if (mine == all.end() || !mine->second.stamp) return;
+    if (worldTime() < mine->second.stamp) return logf("weapons: the world was not written, keeping both lists");
+    if (noted.empty()) all.erase(mine);
+    else all[saveKey] = {noted, {}, 0};
+    logf("weapons: %d custom items belong to this save, %s", (int)noted.size(), writeRecords(all) ? "ok" : "failed");
 }
 
 static DWORD WINAPI copySave(void*) {

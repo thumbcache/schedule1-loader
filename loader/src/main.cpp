@@ -13,7 +13,7 @@
 #include <cmath>
 #include <thread>
 
-enum { Tell = WM_APP + 1, Fresh, Done };
+enum { Tell = WM_APP + 1, Fresh, Done, Again };
 enum Result { Failed, Ready, Removed };
 enum Id { Close, Minimize, Main, Erase, Keep, Folder, News, Count };
 struct Said { std::wstring text; double part; };
@@ -361,6 +361,9 @@ static int under(LPARAM at) {
 
 static LRESULT CALLBACK onMessage(HWND w, UINT m, WPARAM a, LPARAM b) {
     switch (m) {
+        case Again:
+            if (started && !busy && state != Removed) work(false);
+            return 0;
         case Tell: {
             Said* s = (Said*)b;
             if (s->part < wantPart) part = s->part;
@@ -470,7 +473,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     HANDLE one = CreateMutexW(nullptr, TRUE, L"Local\\LeetLoader");
     if (GetLastError() == ERROR_ALREADY_EXISTS && WaitForSingleObject(one, 5000) == WAIT_TIMEOUT) {
-        if (HWND other = FindWindowW(L"LeetLoader", nullptr)) ShowWindow(other, SW_RESTORE), SetForegroundWindow(other);
+        if (HWND other = FindWindowW(L"LeetLoader", nullptr)) ShowWindow(other, SW_RESTORE), SetForegroundWindow(other), PostMessageW(other, Again, 0, 0);
         return 0;
     }
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) || FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)) ||
@@ -478,6 +481,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Windows could not open the Leet Loader window.", L"Leet Loader", MB_OK | MB_ICONERROR);
         return 1;
     }
+    rememberSelf();
     loadFonts(self);
     picture = (HICON)LoadImageW(self, MAKEINTRESOURCEW(1), IMAGE_ICON, 256, 256, 0);
     WNDCLASSEXW c{};

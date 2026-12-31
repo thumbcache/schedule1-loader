@@ -181,8 +181,10 @@ bool gameInput(const char* id, const char* hint, char* text, size_t size, float 
 
 void hintText(const char* text) {
     ImVec2 p = ImGui::GetCursorScreenPos();
-    write({p.x + 10 * G, p.y + 10 * G}, text, 12, tone(0xA8A8A8));
-    ImGui::Dummy({1, 20 * G});
+    float wrap = std::max(120 * G, ImGui::GetContentRegionAvail().x - 20 * G), size = em(12);
+    float tall = semi->CalcTextSizeA(size, FLT_MAX, wrap, text).y;
+    ImGui::GetWindowDrawList()->AddText(semi, size, {std::floor(p.x + 10 * G), std::floor(p.y + 10 * G - size / 2)}, tone(0xA8A8A8), text, nullptr, wrap);
+    ImGui::Dummy({1, 20 * G + std::max(0.f, tall - size)});
 }
 
 bool slotRow(int number, const std::string& name, const std::string& a, const std::string& av, unsigned color, const std::string& b, const std::string& bv, const char* action, bool& pressed) {

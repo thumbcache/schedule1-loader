@@ -21,6 +21,7 @@ struct Bottle {
     int servings;
     float price, height;
     bool boutique;
+    float abv = 0;
     bool drinkable() const { return part <= Wine; }
 };
 const std::vector<Bottle>& bottles();
@@ -88,6 +89,8 @@ float evenness(const Blend& b);
 void paceBand(Method method, float& low, float& high);
 
 substances::Dose doseOf(const std::string& id, int value);
+float abvOf(const std::string& id, int value);
+float strengthOf(const Bottle& bottle);
 std::string detail(const std::string& id, int value);
 
 void declareItems();
@@ -100,6 +103,7 @@ struct ShelfRow { int bottle = 0, left = 0; };
 struct View {
     std::vector<ShelfRow> shelf;
     std::vector<std::string> known;
+    unsigned glasses = 0;
     bool room = true, matched = true;
 };
 struct Order { Mix mix; std::vector<std::pair<int, int>> used; };

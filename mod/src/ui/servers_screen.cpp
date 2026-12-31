@@ -50,6 +50,7 @@ static void serverPage(servers::Server s, int& selected, int& tab, bool opened) 
     bool changed = false;
     auto slots = servers::slots();
     int index = selected;
+    (servers::Rules&)s = servers::rulesOf(s);
     if (slots[s.slot].used && s.bonus && !s.paid) s.bonus = 0, changed = true;
     int view = std::min(tab, 2);
     gameTabs(tabs, 3, view);
@@ -71,7 +72,7 @@ static void serverPage(servers::Server s, int& selected, int& tab, bool opened) 
             if (s.limit == limits[i]) limit = i;
         if (gameDropdown("Max players", {"2", "4", "6", "8", "12", "16"}, limit)) s.limit = limits[limit], changed = true;
         if (s.limit > 4) hintText("Above 4, every player needs this mod.");
-        hintText(slots[s.slot].used ? "The save is backed up every time you start the server." : "A new world is created in this slot when you start the server.");
+        hintText(slots[s.slot].used ? "The save is backed up every time you start the server." : "A new world is made in this slot. Start the server to set it up.");
     } else if (tab == 1) {
         static const float speeds[] = {0.5f, 1, 2, 4};
         static const int amounts[] = {0, 1000, 10000, 100000};
@@ -86,7 +87,8 @@ static void serverPage(servers::Server s, int& selected, int& tab, bool opened) 
         if (slots[s.slot].used) hintText("Starting money is only for a new world.");
         else
         if (gameDropdown("Starting money", {"None", "$1,000", "$10,000", "$100,000"}, cash)) s.bonus = amounts[cash], changed = true;
-        hintText(s.paid ? "Starting money was already paid into this server's bank." : "Starting money is paid into the shared bank once.");
+        if (!slots[s.slot].used) hintText("You choose the other rules and what you start with when the world is made.");
+        else hintText(s.paid ? "Starting money was already paid into this server's bank." : "Starting money is paid into the shared bank once.");
     } else if (tab == 2) {
     } else {
         changed |= gameTick("Only allowed players can join", s.whitelist);

@@ -252,6 +252,21 @@ bool gameRunning() {
     return found;
 }
 
+void rememberSelf() {
+    wchar_t self[1024] = {};
+    DWORD n = GetModuleFileNameW(nullptr, self, 1024);
+    if (n && n < 1024) RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, L"Loader", REG_SZ, self, (n + 1) * 2);
+}
+
+bool waitForGame(const Progress& say) {
+    for (int i = 0; gameRunning(); i++) {
+        if (i == 240) return false;
+        if (!i) say("Close Schedule I to install the update", 0);
+        Sleep(500);
+    }
+    return true;
+}
+
 Manifest latest() {
     Bytes list = fetch("manifest.txt", 4 << 20), signature = fetch("manifest.sig", 64);
     if (!genuine(list, signature)) throw Problem{"The update does not come from the maker of this Loader. Nothing was changed."};
@@ -340,7 +355,11 @@ void update(const fs::path& game, const Manifest& next, const Progress& say) {
         }
         done += pack.size;
     }
-    if (gameRunning()) throw Problem{"Close Schedule I first, then press Try again."};
+    if (need.empty() && old.text == next.text) {
+        fs::remove_all(waiting, e);
+        return;
+    }
+    if (!waitForGame(say)) throw Problem{"Close Schedule I first, then press Try again."};
     say("Installing", 1);
     std::stable_partition(need.begin(), need.end(), [](auto& n) { return n.first != "version.dll"; });
     for (auto& [path, item] : need) {

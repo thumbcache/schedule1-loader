@@ -9,6 +9,10 @@
 #include "il2cpp.hpp"
 #include "module.hpp"
 #include "weapons.hpp"
+#include "drinks.hpp"
+#include "attach_core.hpp"
+#include "attach_ammo.hpp"
+#include "goods.hpp"
 #include <ctime>
 #include <algorithm>
 #include <cfloat>
@@ -47,6 +51,8 @@ static Object* transformOf(Object* component) {
 }
 static Vec3 vec(Object* t, const char* getter) { return t ? il::value(il::call(t, getter), Vec3{}) : Vec3{}; }
 static Vec3 positionOf(Object* t) { return vec(t, "get_position"); }
+
+bool steer(Vec3*, size_t) { return false; }
 
 static bool canvasHidden;
 static bool pauseMenu() {
@@ -216,8 +222,21 @@ void load() {
 
 void setVideoOpen(bool open) { video = open; }
 bool videoOpen() { return video; }
+bool plain() { return true; }
 
 Status status() { std::lock_guard g(lock); return current; }
+
+void addCash(float amount) {
+    bool yes = true;
+    il::call(il::singleton(cMoney()), "ChangeCashBalance", {&amount, &yes, &yes});
+}
+
+void addXp(int amount) { il::call(il::singleton(il::cls("ScheduleOne.Levelling", "LevelManager")), "AddXP", {&amount}); }
+
+void teleport(Vec3 position) {
+    bool feet = true;
+    il::call(il::singleton(cMove()), "Teleport", {&position, &feet});
+}
 
 }
 

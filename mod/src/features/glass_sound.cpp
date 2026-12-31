@@ -3,8 +3,10 @@
 #include <cstring>
 
 namespace panes {
-static il::Held clips[3][2];
-static il::Held voicesHeld[8];
+static constexpr int kinds = (int)Noise::Count, takes = 3, sources = 12;
+static il::Held clips[kinds][takes];
+static il::Held voicesHeld[sources];
+static il::Held real;
 static bool made, usable;
 
 static Object* clipOf(const std::vector<float>& wave, const char* name) {
@@ -34,23 +36,23 @@ void warm() {
     if (made) return;
     made = true;
     usable = true;
-    for (int i = 0; i < 2; i++) {
-        clips[0][i].set(clipOf(crackSound(11 + i), "leet glass crack"));
-        clips[1][i].set(clipOf(shatterSound(23 + i), "leet glass shatter"));
-        clips[2][i].set(clipOf(tinkleSound(37 + i), "leet glass tinkle"));
-    }
+    using Maker = std::vector<float> (*)(uint32_t);
+    static constexpr Maker makers[kinds] = {holeSound, crackSound, smallSound, bigSound, fallSound, crunchSound};
+    for (int k = 0; k < kinds; k++)
+        for (int i = 0; i < takes; i++) clips[k][i].set(clipOf(makers[k](11 + 13 * k + i), "leet glass"));
+    real.set(fromGame("Car_Medium_Light_Smash_Glass_01"));
     bool ours = true;
     for (auto& kind : clips)
         for (auto& clip : kind) ours &= il::alive(clip.object);
     if (!ours) {
-        static const char* spare[] = {"Glass_Bottle_Impact_Hit_And_Bounce_02", "Car_Medium_Light_Smash_Glass_01", "Glass_Bottle_Impact_Hit_And_Bounce_04"};
-        for (int i = 0; i < 3; i++) {
+        static const char* spare[] = {"Glass_Bottle_Impact_Hit_And_Bounce_02", "Glass_Bottle_Impact_Hit_And_Bounce_02", "Car_Medium_Light_Smash_Glass_01", "Car_Medium_Light_Smash_Glass_01", "Glass_Bottle_Impact_Hit_And_Bounce_04", "Glass_Bottle_Impact_Hit_And_Bounce_04"};
+        for (int i = 0; i < kinds; i++) {
             Object* clip = fromGame(spare[i]);
             for (auto& slot : clips[i]) slot.set(clip);
             usable &= il::alive(clip);
         }
     }
-    logf("glass: sounds %s", !usable ? "failed, glass breaks silently" : ours ? "ok" : "from the game");
+    logf("glass: sounds %s, recording %s", !usable ? "failed, glass breaks silently" : ours ? "ok" : "from the game", il::alive(real.object) ? "ok" : "not loaded");
 }
 
 static Object* voice(int index) {
@@ -74,19 +76,30 @@ static Object* voice(int index) {
     return made;
 }
 
-void play(Noise noise, Vec3 at, float loud) {
-    static int next, turn;
-    warm();
-    if (!usable) return;
-    next = (next + 1) % 8, turn++;
+static void sound(Object* clip, Vec3 at, float loud, float pitch) {
+    static int next;
+    next = (next + 1) % sources;
     Object* v = voice(next);
     if (!v) return;
     il::call(transformOf(v), "set_position", {&at});
-    float pitch = 0.92f + 0.05f * (turn * 7 % 5);
-    il::call(v, "SetClip", {clips[(int)noise][turn % 2].object});
+    il::call(v, "SetClip", {clip});
     il::call(v, "set_VolumeMultiplier", {&loud});
     il::call(v, "set_PitchMultiplier", {&pitch});
     il::call(v, "Play");
+}
+
+void play(Noise noise, Vec3 at, float loud, float size) {
+    static int turn;
+    static DWORD last[kinds];
+    int kind = (int)noise;
+    if (GetTickCount() - last[kind] < 45) return;
+    last[kind] = GetTickCount();
+    warm();
+    if (!usable) return;
+    turn++;
+    float pitch = (0.93f + 0.035f * (turn * 7 % 5)) * std::clamp(1.18f - 0.16f * size, 0.78f, 1.2f);
+    sound(clips[kind][turn % takes].object, at, loud, pitch);
+    if ((noise == Noise::Small || noise == Noise::Big) && il::alive(real.object)) sound(real.object, at, loud * 0.6f, pitch * 1.08f);
 }
 
 void quiet() {

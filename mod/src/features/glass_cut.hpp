@@ -176,74 +176,243 @@ inline P settle(const Shape& s, P hit) {
     return middle(most);
 }
 
-inline std::vector<Shape> shatter(const Shape& rim, P hit, uint32_t seed, int wanted) {
-    Dice dice(seed);
-    wanted = std::clamp(wanted, 6, 200);
+inline Shape side(const Shape& s, P a, P d) {
+    Shape out;
+    auto add = [&](P p) {
+        if (out.empty() || length(p - out.back()) > 1e-5f) out.push_back(p);
+    };
+    for (size_t k = 0; k < s.size(); k++) {
+        P p = s[(k + s.size() - 1) % s.size()], q = s[k];
+        float sp = cross(d, p - a), sq = cross(d, q - a);
+        if ((sp < 0) != (sq < 0)) add(mix(p, q, sp / (sp - sq)));
+        if (sq >= 0) add(q);
+    }
+    while (out.size() > 1 && length(out.front() - out.back()) <= 1e-5f) out.pop_back();
+    return out.size() < 3 || area(out) < 1e-6f ? Shape{} : out;
+}
+
+struct Box {
+    P low{1e30f, 1e30f}, high{-1e30f, -1e30f};
+    explicit Box(const Shape& s) {
+        for (P p : s) low = {std::min(low.x, p.x), std::min(low.y, p.y)}, high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+    }
+    bool apart(const Box& o) const { return low.x > o.high.x || o.low.x > high.x || low.y > o.high.y || o.low.y > high.y; }
+};
+
+inline std::vector<Shape> without(const Shape& s, const Shape& hole) {
+    if (Box(s).apart(Box(hole))) return {s};
+    std::vector<Shape> out;
+    Shape left = s;
+    for (size_t i = 0; i < hole.size() && !left.empty(); i++) {
+        P a = hole[i], d = hole[(i + 1) % hole.size()] - a;
+        if (Shape beyond = side(left, a, d * -1); !beyond.empty()) out.push_back(std::move(beyond));
+        left = side(left, a, d);
+    }
+    return left.empty() ? std::vector<Shape>{s} : out;
+}
+
+inline std::vector<Shape> without(const Shape& s, const std::vector<Shape>& holes) {
+    std::vector<Shape> left = {s};
+    Box whole(s);
+    for (auto& hole : holes) {
+        if (whole.apart(Box(hole))) continue;
+        std::vector<Shape> next;
+        for (auto& one : left)
+            for (auto& rest : without(one, hole)) next.push_back(std::move(rest));
+        left = std::move(next);
+    }
+    return left;
+}
+
+enum class Make { Plain, Tempered, Laminated };
+struct Piece { Shape shape; int clump = 0; };
+struct Break {
+    std::vector<Shape> stay;
+    std::vector<Piece> fall;
+};
+
+inline float roomOf(const Shape& rim) {
+    Box box(rim);
+    return std::min(box.high.x - box.low.x, box.high.y - box.low.y);
+}
+
+struct Walk {
+    const Shape& rim;
+    std::vector<float> sums;
+    explicit Walk(const Shape& s) : rim(s), sums{0} {
+        for (size_t i = 0; i < s.size(); i++) sums.push_back(sums.back() + length(s[(i + 1) % s.size()] - s[i]));
+    }
+    float whole() const { return sums.back(); }
+    P at(float t) const {
+        size_t i = 0;
+        while (i + 1 < rim.size() && sums[i + 1] < t) i++;
+        float l = sums[i + 1] - sums[i];
+        return mix(rim[i], rim[(i + 1) % rim.size()], l < 1e-6f ? 0.f : std::clamp((t - sums[i]) / l, 0.f, 1.f));
+    }
+};
+
+inline Shape tooth(const Walk& walk, float from, float to, float high, P hit, Dice& dice) {
+    P a = walk.at(from), b = walk.at(to), chord = b - a;
+    float wide = length(chord);
+    if (wide < 1e-4f) return {};
+    P in = P{-chord.y, chord.x} * (1 / wide), base = mix(a, b, dice.range(0.3f, 0.7f)), towards = hit - base;
+    float away = length(towards);
+    P lean = away > 1e-4f ? towards * (1 / away) : in;
+    P way = in * 0.5f + lean * 0.5f;
+    if (dot(way, in) < 0.3f) way = in;
+    P tip = base + way * (high / std::max(length(way), 0.3f));
+    float over = 1;
+    P x = a - tip, y = b - tip;
+    float under = cross(x, y);
+    if (under < 1e-8f) return {};
+    for (size_t i = 0; i < walk.rim.size(); i++) {
+        if (walk.sums[i] <= from || walk.sums[i] >= to) continue;
+        P v = walk.rim[i] - tip;
+        over = std::max(over, cross(v, y) / under + cross(x, v) / under);
+    }
+    over = over * 1.02f + 0.01f;
+    P left = tip + x * over, right = tip + y * over, edge = b - tip;
+    float bulge = dice.range(0.03f, 0.12f), along = dice.range(0.35f, 0.7f);
+    P shoulder = dice.unit() < 0.5f ? tip + edge * along + P{-edge.y, edge.x} * bulge : tip + x * along + P{x.y, -x.x} * bulge;
+    bool after = cross(edge, shoulder - tip) > 0;
+    Shape out = after ? Shape{left, right, shoulder, tip} : Shape{left, right, tip, shoulder};
+    return bulging(out) ? out : Shape{left, right, tip};
+}
+
+inline std::vector<Shape> teeth(const Shape& rim, P hit, uint32_t seed, Make make = Make::Plain) {
+    Dice dice(seed ^ 0x5bd1e995u);
     hit = settle(rim, hit);
-    int rays = std::clamp((int)std::lround(std::sqrt(wanted * 2.2f)), 7, 18);
-    int rings = std::clamp((int)std::lround(float(wanted) / rays), 2, 9);
+    std::vector<Shape> out, parts = convex(rim);
+    float room = roomOf(rim), most = std::clamp(room * 0.36f, 0.02f, 0.42f);
+    if (make == Make::Tempered) most = std::min(room * 0.1f, 0.05f);
+    Walk walk(rim);
+    float step = std::max(most, walk.whole() / 60), start = 0;
+    while (start < walk.whole() - 1e-4f) {
+        float wide = std::min(step * dice.range(0.3f, 1.5f), walk.whole() - start);
+        if (walk.whole() - start - wide < step * 0.15f) wide = walk.whole() - start;
+        P middle = walk.at(start + wide / 2);
+        float nearness = std::clamp(length(middle - hit) / std::max(room, 0.05f), 0.25f, 1.f), luck = dice.unit();
+        float high = luck < 0.3f ? dice.range(0.004f, 0.012f) : most * nearness * (0.12f + 0.88f * std::pow(dice.unit(), 1.7f));
+        high = std::min(high, wide * 2.4f);
+        Shape one = tooth(walk, start, start + wide, high, hit, dice);
+        if (!one.empty())
+            for (auto& part : parts)
+                if (Shape piece = clip(part, one); !piece.empty())
+                    {
+                    auto rests = without(piece, out);
+                    for (auto& rest : rests) out.push_back(std::move(rest));
+                }
+        start += wide;
+    }
+    return out;
+}
+
+inline void divide(const Shape& s, float most, float along, int deep, Dice& dice, std::vector<Shape>& out) {
+    if (deep == 0 || area(s) < most) {
+        out.push_back(s);
+        return;
+    }
+    float angle = dice.unit() < 0.65f ? along + dice.range(-0.5f, 0.5f) : dice.range(0, 6.2831853f);
+    P d{std::cos(angle), std::sin(angle)}, a = mix(middle(s), s[dice.next() % s.size()], dice.range(0, 0.3f));
+    for (float way : {1.f, -1.f})
+        if (Shape half = side(s, a, d * way); !half.empty()) divide(half, most, along, deep - 1, dice, out);
+}
+
+inline std::vector<Shape> star(const Shape& rim, P hit, Dice& dice, int wanted) {
+    int rays = std::clamp((int)std::lround(std::sqrt(wanted * 1.7f)), 7, 17);
+    int rings = std::clamp((int)std::lround(wanted * 0.75f / rays), 2, 6);
     float farness = 0;
     for (P p : rim) farness = std::max(farness, length(p - hit));
-    farness = farness * 1.45f + 0.01f;
-    float close = std::min(0.045f, farness * 0.12f), turn = dice.unit() * 6.2831853f;
+    farness = farness * 1.5f + 0.01f;
+    float close = std::min(0.04f, farness * 0.12f), turn = dice.unit() * 6.2831853f;
     std::vector<P> way(rays);
-    std::vector<std::vector<float>> reach(rays, std::vector<float>(rings + 1));
     for (int i = 0; i < rays; i++) {
-        float angle = turn + 6.2831853f * (i + dice.range(-0.32f, 0.32f)) / rays;
+        float angle = turn + 6.2831853f * (i + dice.range(-0.36f, 0.36f)) / rays;
         way[i] = {std::cos(angle), std::sin(angle)};
-        for (int j = 0; j <= rings; j++) {
-            float at = float(j) + (j == 0 || j == rings ? 0.f : dice.range(-0.33f, 0.33f));
-            reach[i][j] = close * std::pow(farness / close, at / rings);
-        }
     }
-    std::vector<Shape> out, parts = convex(rim);
-    auto keep = [&](const Shape& cell) {
-        for (auto& part : parts)
-            if (Shape piece = clip(part, cell); !piece.empty()) out.push_back(std::move(piece));
-    };
+    std::vector<Shape> out;
     for (int i = 0; i < rays; i++) {
-        int k = (i + 1) % rays;
-        keep({hit, hit + way[i] * reach[i][0], hit + way[k] * reach[k][0]});
-        for (int j = 0; j < rings; j++) {
-            P a = hit + way[i] * reach[i][j], b = hit + way[i] * reach[i][j + 1];
-            P c = hit + way[k] * reach[k][j + 1], d = hit + way[k] * reach[k][j];
-            float luck = dice.unit();
-            if (j > 0 && luck < 0.22f) keep({a, b, c}), keep({a, c, d});
-            else if (j > 0 && luck < 0.44f) keep({a, b, d}), keep({b, c, d});
-            else keep({a, b, c, d});
+        P u = way[i], v = way[(i + 1) % rays];
+        int many = std::max(2, rings + int(dice.next() % 3) - 1);
+        float lastU = 0, lastV = 0;
+        for (int j = 0; j <= many; j++) {
+            auto reach = [&](float luck) { return close * std::pow(farness / close, j == many ? 1.f : (j + luck) / many); };
+            float nextU = reach(dice.range(-0.42f, 0.42f)), nextV = reach(dice.range(-0.42f, 0.42f));
+            if (j == 0) out.push_back({hit, hit + u * nextU, hit + v * nextV});
+            else out.push_back({hit + u * lastU, hit + u * nextU, hit + v * nextV, hit + v * lastV});
+            lastU = nextU, lastV = nextV;
         }
     }
     return out;
 }
 
-inline std::vector<Shape> teeth(const Shape& rim, P hit, uint32_t seed) {
-    Dice dice(seed ^ 0x5bd1e995u);
-    std::vector<Shape> out, parts = convex(rim);
-    auto keep = [&](const Shape& tooth) {
-        for (auto& part : parts)
-            if (Shape piece = clip(part, tooth); !piece.empty()) out.push_back(std::move(piece));
-    };
-    float left = 1e30f, right = -1e30f, low = 1e30f, high = -1e30f;
-    for (P p : rim) left = std::min(left, p.x), right = std::max(right, p.x), low = std::min(low, p.y), high = std::max(high, p.y);
-    float room = std::min(right - left, high - low), most = std::min(0.17f, room * 0.24f);
-    for (size_t i = 0; i < rim.size(); i++) {
-        P a = rim[i], d = rim[(i + 1) % rim.size()] - a;
-        float whole = length(d);
-        if (whole < 1e-4f) continue;
-        P along = d * (1 / whole), in{-along.y, along.x};
-        for (float at = 0; at < whole - 1e-4f;) {
-            float wide = std::min(dice.range(0.35f, 1.1f) * std::max(most, 0.03f), whole - at);
-            if (whole - at - wide < 0.02f) wide = whole - at;
-            float nearness = std::clamp(length(a + along * (at + wide / 2) - hit) / std::max(room, 0.05f), 0.15f, 1.f);
-            float high = dice.unit() < 0.16f ? 0.004f : most * nearness * (0.12f + 0.88f * dice.unit() * dice.unit());
-            P from = a + along * at, to = a + along * (at + wide);
-            P tip = from + along * (wide * dice.range(-0.1f, 1.1f)) + in * high;
-            P side = mix(from, to, dice.range(0.3f, 0.7f)) + in * (high * dice.range(0.2f, 0.55f));
-            keep({from, to, tip});
-            if (dice.unit() < 0.5f) keep({from, to, side});
-            at += wide;
+template <class Drop> void crumble(const Shape& rim, P hit, Dice& dice, int wanted, int& clump, Drop&& drop) {
+    Box box(rim);
+    P span = box.high - box.low, centre = mix(box.low, box.high, 0.5f);
+    float size = std::max(std::sqrt(area(rim) / wanted), 0.01f), angle = dice.range(0.2f, 1.3f), reach = length(span) / 2 + size;
+    P u{std::cos(angle), std::sin(angle)}, v{-u.y, u.x};
+    int half = std::min((int)std::ceil(reach / size) + 2, 40), many = half * 2 + 1;
+    std::vector<P> seeds(many * many), cores;
+    for (int y = 0; y < many; y++)
+        for (int x = 0; x < many; x++) seeds[y * many + x] = centre + u * ((x - half + dice.range(-0.45f, 0.45f)) * size) + v * ((y - half + dice.range(-0.45f, 0.45f)) * size);
+    for (int i = 0; i < std::max(4, wanted / 9); i++) cores.push_back({dice.range(box.low.x, box.high.x), dice.range(box.low.y, box.high.y)});
+    std::vector<std::vector<Shape>> chunks(cores.size());
+    float loose = std::max(length(span) * 0.12f, size * 1.5f);
+    for (int y = 2; y + 2 < many; y++)
+        for (int x = 2; x + 2 < many; x++) {
+            P at = seeds[y * many + x];
+            float wide = size * 2.5f, most = wide * 1.5f;
+            if (at.x < box.low.x - wide || at.x > box.high.x + wide || at.y < box.low.y - wide || at.y > box.high.y + wide) continue;
+            Shape cell = {at + P{-wide, -wide}, at + P{wide, -wide}, at + P{wide, wide}, at + P{-wide, wide}};
+            static constexpr int order[] = {7, 11, 13, 17, 6, 8, 16, 18, 2, 10, 14, 22, 1, 3, 5, 9, 15, 19, 21, 23, 0, 4, 20, 24};
+            for (int k : order) {
+                P other = seeds[(y + k / 5 - 2) * many + x + k % 5 - 2], d = at - other;
+                if (dot(d, d) > 4 * most * most) continue;
+                cell = side(cell, mix(at, other, 0.5f), {d.y, -d.x});
+                if (cell.empty()) break;
+                most = 0;
+                for (P p : cell) most = std::max(most, length(p - at));
+            }
+            if (cell.empty() || Box(cell).apart(box)) continue;
+            size_t best = 0;
+            for (size_t k = 1; k < cores.size(); k++)
+                if (length(cores[k] - at) < length(cores[best] - at)) best = k;
+            if (length(at - hit) < loose) drop(cell, true), clump++;
+            else chunks[best].push_back(std::move(cell));
         }
+    for (auto& chunk : chunks) {
+        for (auto& cell : chunk) drop(cell, true);
+        clump++;
     }
+}
+
+inline Break shatter(const Shape& rim, P hit, uint32_t seed, int wanted, Make make = Make::Plain) {
+    Dice dice(seed);
+    wanted = std::clamp(wanted, 6, 200);
+    hit = settle(rim, hit);
+    Break out;
+    out.stay = teeth(rim, hit, seed, make);
+    auto parts = convex(rim);
+    float whole = area(rim), most = std::max(0.005f, whole / (wanted * 0.9f));
+    int clump = 0;
+    auto drop = [&](const Shape& cell, bool alone) {
+        for (auto& part : parts) {
+            Shape piece = clip(part, cell);
+            if (piece.empty()) continue;
+            for (auto& rest : without(piece, out.stay)) {
+                P away = middle(rest) - hit;
+                std::vector<Shape> bits;
+                divide(rest, most, std::atan2(away.y, away.x), alone ? 0 : 3, dice, bits);
+                for (auto& bit : bits) out.fall.push_back({std::move(bit), clump});
+                if (!alone) clump++;
+            }
+        }
+    };
+    if (make == Make::Plain) {
+        for (auto& cell : star(rim, hit, dice, wanted)) drop(cell, false);
+        return out;
+    }
+    crumble(rim, hit, dice, std::clamp(wanted * 4, 24, 220), clump, drop);
     return out;
 }
 
@@ -260,40 +429,66 @@ inline bool stopAt(const Shape& rim, P a, P& b) {
     return least < 1;
 }
 
-inline std::vector<Line> cracks(const Shape& rim, P hit, uint32_t seed, float reach) {
+inline bool stopAt(const std::vector<Line>& before, P a, P& b) {
+    float least = 1;
+    P d = b - a;
+    for (auto& l : before) {
+        P e = l.b - l.a;
+        float under = cross(d, e);
+        if (std::fabs(under) < 1e-12f) continue;
+        float t = cross(l.a - a, e) / under, s = cross(l.a - a, d) / under;
+        if (t > 1e-3f && t < least && s >= 0 && s <= 1) least = t;
+    }
+    b = mix(a, b, least);
+    return least < 1;
+}
+
+inline std::vector<Line> cracks(const Shape& rim, P hit, uint32_t seed, float reach, bool shot = true, const std::vector<Line>& before = {}) {
     Dice dice(seed ^ 0x1b873593u);
     std::vector<Line> out;
     hit = settle(rim, hit);
-    int rays = 8 + int(dice.unit() * 5);
-    std::vector<P> inner(rays), outer(rays);
-    float turn = dice.unit() * 6.2831853f;
+    int rays = (shot ? 8 : 11) + int(dice.unit() * 5);
+    float wander = shot ? 0.13f : 0.2f, turn = dice.unit() * 6.2831853f, thick = 0.0046f;
+    std::vector<std::vector<P>> path(rays);
+    auto run = [&](P a, P& b, float wa, float wb) {
+        bool stop = stopAt(rim, a, b);
+        stop |= stopAt(before, a, b);
+        out.push_back({a, b, wa, wb});
+        return stop;
+    };
     for (int i = 0; i < rays; i++) {
-        float angle = turn + 6.2831853f * (i + dice.range(-0.3f, 0.3f)) / rays;
-        float whole = reach * (0.3f + 0.9f * dice.unit() * dice.unit() + (i % 3 ? 0.f : 0.35f));
-        int steps = 3 + int(dice.unit() * 3);
+        float angle = turn + 6.2831853f * (i + dice.range(-0.34f, 0.34f)) / rays;
+        float luck = dice.unit(), whole = reach * (0.3f + 0.75f * luck * luck + (i % 3 ? 0.f : 0.55f));
+        int steps = 5 + int(dice.unit() * 3);
         P at = hit;
-        inner[i] = outer[i] = hit;
         for (int j = 0; j < steps; j++) {
-            angle += dice.range(-0.22f, 0.22f);
-            P to = at + P{std::cos(angle), std::sin(angle)} * (whole / steps);
-            bool stop = stopAt(rim, at, to);
-            out.push_back({at, to, 0.0042f * (1 - 0.8f * j / steps), 0.0042f * (1 - 0.8f * (j + 1) / steps)});
+            float part = float(j) / steps, next = float(j + 1) / steps;
+            angle += dice.range(-wander, wander);
+            P to = at + P{std::cos(angle), std::sin(angle)} * (whole * (std::pow(next, 1.6f) - std::pow(part, 1.6f)));
+            bool stop = run(at, to, thick * std::pow(1 - part, 1.3f) + 0.0011f, thick * std::pow(1 - next, 1.3f) + 0.0011f);
             at = to;
-            if (j == 0) inner[i] = to;
-            if (j <= 1) outer[i] = to;
+            path[i].push_back(to);
             if (stop) break;
-            if (j > 0 && dice.unit() < 0.3f) {
-                float off = angle + (dice.unit() < 0.5f ? -1 : 1) * dice.range(0.4f, 0.9f);
-                P twig = at + P{std::cos(off), std::sin(off)} * (whole / steps * dice.range(0.4f, 1.f));
-                stopAt(rim, at, twig);
-                out.push_back({at, twig, 0.0018f, 0.0006f});
+            if (j > 1 && dice.unit() < 0.34f) {
+                float off = angle + (dice.unit() < 0.5f ? -1 : 1) * dice.range(0.3f, 0.75f);
+                P twig = at + P{std::cos(off), std::sin(off)} * (whole * dice.range(0.1f, 0.3f));
+                run(at, twig, 0.0022f, 0.0009f);
             }
         }
     }
     for (int i = 0; i < rays; i++) {
-        int k = (i + 1) % rays;
-        if (dice.unit() < 0.75f) out.push_back({inner[i], inner[k], 0.0022f, 0.0022f});
-        if (dice.unit() < 0.4f) out.push_back({outer[i], outer[k], 0.0014f, 0.0014f});
+        auto &one = path[i], &two = path[(i + 1) % rays];
+        size_t rings = std::min({one.size(), two.size(), size_t(shot ? 3 : 5)});
+        for (size_t j = 0; j < rings; j++) {
+            float chance = (shot ? 0.62f : 0.9f) - 0.14f * j;
+            if (dice.unit() > chance) continue;
+            P a = one[j], b = two[j], bend = mix(a, b, dice.range(0.35f, 0.65f));
+            bend = bend + (bend - hit) * dice.range(0.02f, 0.12f);
+            if (!inside(rim, bend)) bend = mix(a, b, 0.5f);
+            if (!inside(rim, bend)) continue;
+            float wide = 0.003f / (1 + 0.35f * j);
+            if (!run(a, bend, wide, wide)) run(bend, b, wide, wide * 0.6f);
+        }
     }
     return out;
 }
@@ -301,9 +496,9 @@ inline std::vector<Line> cracks(const Shape& rim, P hit, uint32_t seed, float re
 inline Shape bruise(P hit, uint32_t seed, float size) {
     Dice dice(seed ^ 0x85ebca6bu);
     Shape out;
-    for (int i = 0; i < 9; i++) {
-        float angle = 6.2831853f * (i + dice.range(-0.25f, 0.25f)) / 9;
-        out.push_back(hit + P{std::cos(angle), std::sin(angle)} * (size * dice.range(0.55f, 1.f)));
+    for (int i = 0; i < 14; i++) {
+        float angle = 6.2831853f * (i + dice.range(-0.25f, 0.25f)) / 14;
+        out.push_back(hit + P{std::cos(angle), std::sin(angle)} * (size * (i % 2 ? dice.range(0.5f, 0.75f) : dice.range(0.7f, 1.f))));
     }
     return out;
 }

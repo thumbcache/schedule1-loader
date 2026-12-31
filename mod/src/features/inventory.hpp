@@ -47,6 +47,8 @@ void act(const Action& action);
 void craftMore(const std::string& id, int count);
 void dropJob(int index);
 void requestClose();
+void loseCarried();
+bool saving();
 void orderToss(bool stack);
 void demoClose();
 bool isOpen();

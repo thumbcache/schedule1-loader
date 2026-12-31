@@ -76,18 +76,24 @@ struct Pose {
     Vec3 in(Vec3 p) const { return unturned(turn, p - at); }
 };
 
+struct Hole { cut::P at; uint8_t x = 0, y = 0; bool shot = false; };
+static constexpr size_t mostHoles = 8;
 struct Site {
     const Pane* pane = nullptr;
     Flat flat;
     int owner = 0;
+    cut::Make make = cut::Make::Plain;
     State state = Whole;
+    std::vector<Hole> holes;
     cut::P hit;
     float strain = 0;
     int since = 0;
     DWORD guessed = 0, foreign = 0, asked = 0, bumped = 0;
 };
 bool meets(const Flat& flat, const Pose& pose, bool both, Vec3 start, Vec3 way, float range, float& farness, cut::P& at);
-bool strain(Site& site, cut::P at, float strength);
+bool strain(Site& site, cut::P at, float strength, bool shot = false);
+float toughness(const Site& site);
+bool sameHoles(const std::vector<Hole>& a, const std::vector<Hole>& b);
 float bulletStrength(float damage);
 float swingStrength(float damage, bool blunt);
 float fistStrength(float power);
@@ -112,7 +118,7 @@ struct Body {
     std::vector<Site> sites;
     std::vector<il::Held> overlays;
     DWORD built = 0;
-    bool failed = false, hidden = false;
+    bool failed = false, hidden = false, stale = false;
     ~Body();
 };
 
@@ -132,45 +138,63 @@ void forget();
 std::vector<std::unique_ptr<Body>>& bodies();
 uint32_t seedOf(const Body& b, int site);
 
+enum Look { Clear, Tinted, Hollow, Scratch, Edge, Frost, Dust, LookCount };
 struct Sheet {
     std::vector<Vec3> points, normals;
     std::vector<Vec2> uv;
     std::vector<std::vector<int>> faces;
     void triangle(int part, Vec3 a, Vec3 b, Vec3 c, Vec3 n);
-    void plate(int part, const std::vector<Vec3>& front, const std::vector<int>& tris, Vec3 n, float thick);
+    void plate(int part, int edge, const std::vector<Vec3>& front, Vec3 n, float thick);
 };
 void drawSite(Sheet& sheet, const Site& site, const Pose& pose, uint32_t seed, bool hidden);
 
-struct Shard {
-    Vec3 at, speed, spin, face;
+struct Clump {
+    Vec3 at, speed, spin;
     Quat turn;
-    float floor = -1e30f, size = 0;
-    bool asked = false, bounced = false, down = false, still = false;
+    float wait = 0, floor = -1e30f, size = 0;
+    bool asked = false, whole = true;
 };
+struct Shard {
+    Vec3 at, speed, spin, face, off, want{0, 1, 0};
+    Quat turn;
+    float floor = -1e30f, size = 0, reach = 0, lift = 0.004f;
+    int clump = -1;
+    uint8_t bounces = 0;
+    bool chip = false, asked = false, down = false, still = false;
+};
+struct Landing { Vec3 at; float size = 0; int count = 0; };
 struct Swarm {
     Sheet base;
     std::vector<int> of;
     std::vector<Shard> shards;
-    Vec3 origin;
+    std::vector<Clump> clumps;
+    Vec3 origin, wall, wallFace;
+    float floor = -1e30f, reach = 1;
+    bool walled = false;
+    int still = 0;
+    bool resting() const { return still == (int)shards.size(); }
+    void step(float dt, Landing& landed);
+    void pose(Vec3* points, Vec3* normals) const;
     Sheet posed() const;
 };
-Swarm swarmOf(const Flat& flat, const Pose& pose, cut::P hit, Vec3 push, float force, uint32_t seed, bool open, int wanted);
-void glide(Shard& shard, float dt);
+struct Blow { cut::P at; Vec3 push; float force = 3; uint32_t seed = 0; int wanted = 40; bool open = true; };
+Swarm swarmOf(const Site& site, const Pose& pose, const Blow& blow);
 
 Object* meshOf(const Sheet& sheet);
-bool fill(Object* mesh, const Sheet& sheet, bool shape);
+Object* pointsOf(const std::vector<Vec3>& points);
+bool fill(Object* mesh, const Sheet& sheet);
 
-enum Look { Clear, Tinted, Hollow, Scratch, LookCount };
 Object* look(int which);
 Object* ownCopy(int which);
 void fade(Object* material, int which, float alpha);
 
-void burst(const Flat& flat, const Pose& pose, cut::P hit, Vec3 push, float force, uint32_t seed, bool open, int wanted);
-void fly(float dt);
+void burst(const Site& site, const Pose& pose, const Blow& blow);
+void fly(float dt, const Pose& eye);
 void clearShards();
+int liveShards();
 
-enum class Noise { Crack, Shatter, Tinkle };
-void play(Noise noise, Vec3 at, float loud);
+enum class Noise { Hole, Crack, Small, Big, Fall, Crunch, Count };
+void play(Noise noise, Vec3 at, float loud, float size = 1);
 void quiet();
 void warm();
 }
