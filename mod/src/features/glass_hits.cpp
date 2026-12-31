@@ -1,0 +1,684 @@
+#include "glass_break.hpp"
+#include "module.hpp"
+#include "style.hpp"
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <set>
+
+namespace panes {
+static constexpr const char *listKey = "leet.glass", *askKey = "leet.glass.ask";
+static constexpr size_t listRoom = 7600;
+static constexpr int solid = 1 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 18 | 1 << 24 | 1 << 27;
+static constexpr int movers = 1 | 1 << 9 | 1 << 10 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 28;
+static constexpr int dayLong = 1440;
+
+static std::atomic<bool> enabled{true}, dirty{false};
+static std::atomic<int> amount{1};
+
+struct Found { Body* body; int site; float farness; cut::P at; };
+struct Late { int group; int site; cut::P at; Vec3 push; };
+struct Furniture { il::Held object, transform; Vec3 at; int id; };
+
+static struct {
+    bool active = false, host = false, allowed = false, synced = false;
+    il::Held camera, player;
+    Vec3 eye, look;
+    float damage = 0;
+    int minutes = 0;
+    std::vector<il::Held> opened;
+    std::vector<Furniture> furniture;
+    std::deque<Late> late;
+    std::vector<std::pair<int, int>> nearness;
+    std::vector<int> base;
+    std::string published, asked;
+    std::deque<std::string> asks;
+    int turn = 0;
+    std::map<uint64_t, int> heard;
+} world;
+
+static bool running() { return world.active && enabled && (world.host || world.allowed) && !data().groups.empty(); }
+static float touching(Vec3 at) { return length(at - world.eye); }
+
+static std::filesystem::path optionFile() { return std::filesystem::path(gameDir()) / L"leet-glass.ini"; }
+static void load() {
+    std::ifstream f(optionFile());
+    for (std::string line; std::getline(f, line);) {
+        if (line.rfind("enabled=", 0) == 0) enabled = line[8] == '1';
+        if (line.rfind("shards=", 0) == 0) amount = std::clamp(std::atoi(line.c_str() + 7), 0, 2);
+    }
+}
+static void save() {
+    std::ofstream f(optionFile());
+    f << "enabled=" << (enabled ? 1 : 0) << "\nshards=" << amount << '\n';
+}
+
+static int shardCount(const Flat& flat) {
+    static constexpr int most[] = {16, 38, 80};
+    float size = std::clamp(std::sqrt(cut::area(flat.rim)) / 1.1f, 0.45f, 1.6f);
+    return (int)std::clamp(most[amount] * size, 8.f, 110.f);
+}
+
+static bool blocked(Vec3 a, Vec3 b) {
+    int mask = solid, triggers = 1;
+    return il::value(il::callStatic(engineClass("Physics"), "Linecast", {&a, &b, &mask, &triggers}, "Vector3,Vector3,Int32"), false);
+}
+
+static std::vector<Object*> around(Vec3 at, Vec3 half, Quat turn, int mask) {
+    int triggers = 1;
+    return il::array(il::callStatic(engineClass("Physics"), "OverlapBox", {&at, &half, &turn, &mask, &triggers}));
+}
+
+static float thickness(Object* collider, Vec3 n) {
+    if (il::isA(collider, engineClass("BoxCollider"))) {
+        Vec3 size = il::value(il::call(collider, "get_size"), Vec3{9, 9, 9});
+        Vec3 scale = il::value(il::call(transformOf(collider), "get_lossyScale"), Vec3{1, 1, 1});
+        return std::min({std::fabs(size.x * scale.x), std::fabs(size.y * scale.y), std::fabs(size.z * scale.z)});
+    }
+    struct Bounds { Vec3 centre, half; } b = il::value(il::call(collider, "get_bounds"), Bounds{{}, {9, 9, 9}});
+    return 2 * (std::fabs(n.x) * b.half.x + std::fabs(n.y) * b.half.y + std::fabs(n.z) * b.half.z);
+}
+
+static void closeAgain() {
+    bool on = true;
+    for (auto& c : world.opened) {
+        if (il::alive(c.object)) il::call(c.object, "set_enabled", {&on});
+        c.set(nullptr);
+    }
+    world.opened.clear();
+}
+
+static void openFor(Vec3 at, Vec3 n) {
+    bool off = false;
+    for (float step : {0.f, 0.12f, -0.12f})
+        for (Object* c : around(at + n * step, {0.03f, 0.03f, 0.03f}, {}, solid)) {
+            if (!il::alive(c) || thickness(c, n) > 0.45f || world.opened.size() > 24) continue;
+            if (il::alive(il::call(c, "get_attachedRigidbody"))) continue;
+            il::call(c, "set_enabled", {&off});
+            world.opened.emplace_back().set(c);
+        }
+}
+
+static int networkId(Object* o) { return il::value(il::call(o, "get_ObjectId"), -1); }
+
+static void listFurniture() {
+    static DWORD last;
+    if (GetTickCount() - last < 2000) return;
+    last = GetTickCount();
+    std::set<Object*> seen;
+    Object* owned = nullptr;
+    il::getStatic(il::cls("ScheduleOne.Property", "Property"), "Properties", &owned);
+    static std::map<Object*, bool> known;
+    if (known.size() > 6000) known.clear();
+    std::vector<Furniture> now;
+    for (Object* property : il::list(owned)) {
+        if (!il::alive(property)) continue;
+        for (Object* item : il::list(il::get<Object*>(property, "BuildableItems", nullptr))) {
+            if (!il::alive(item) || !seen.insert(item).second) continue;
+            std::string name = il::text(il::call(item, "get_name"));
+            if (name.rfind("DisplayCabinet", 0) && name.find("StorageCloset") == std::string::npos) continue;
+            auto& f = now.emplace_back();
+            f.object.set(item);
+            f.transform.set(transformOf(item));
+            f.at = poseOf(f.transform.object).at;
+            f.id = networkId(item);
+        }
+    }
+    Object* manager = il::singleton(il::cls("ScheduleOne.Vehicles", "VehicleManager"));
+    for (Object* v : il::list(manager ? il::get<Object*>(manager, "AllVehicles", nullptr) : nullptr)) {
+        if (!il::alive(v)) continue;
+        auto& f = now.emplace_back();
+        f.object.set(v);
+        f.transform.set(transformOf(v));
+        f.id = networkId(v);
+        f.at = poseOf(f.transform.object).at;
+    }
+    for (auto& f : world.furniture) f.object.set(nullptr), f.transform.set(nullptr);
+    world.furniture = std::move(now);
+}
+
+static float besides(Vec3 start, Vec3 way, float range, Vec3 at) {
+    float t = std::clamp(dot(at - start, way), 0.f, range);
+    return length(at - (start + way * t));
+}
+
+static bool standing(Body& b, const Site& s) { return s.state != Broken && present(b, s.owner); }
+
+static void along(Body& b, Vec3 start, Vec3 way, float range, std::vector<Found>& out) {
+    std::map<int, Pose> poses;
+    for (int i = 0; i < (int)b.sites.size(); i++) {
+        Site& s = b.sites[i];
+        if (!poses.count(s.owner)) poses[s.owner] = frameOf(b, s.owner);
+        float farness;
+        cut::P at;
+        bool both = s.pane->flags & (Double | Open);
+        if (meets(s.flat, poses[s.owner], both, start, way, range, farness, at) && present(b, s.owner)) out.push_back({&b, i, farness, at});
+    }
+}
+
+static bool crosses(const Group& g, Vec3 start, Vec3 way, float range) {
+    for (auto& r : g.refs)
+        if (r.moves) return true;
+    for (auto& p : g.panes) {
+        float farness;
+        cut::P at;
+        if (meets(flatten(p, {1, 1, 1}), {}, true, start, way, range, farness, at)) return true;
+    }
+    return false;
+}
+
+static std::vector<Found> trace(Vec3 start, Vec3 way, float range) {
+    std::vector<Found> out;
+    auto& groups = data().groups;
+    for (int i = 0; i < (int)groups.size(); i++) {
+        const Group& g = groups[i];
+        if (besides(start, way, range, g.centre) > g.radius + 1.6f || !crosses(g, start, way, range)) continue;
+        if (Body* b = scenery(i)) along(*b, start, way, range, out);
+    }
+    for (auto& f : world.furniture) {
+        if (!il::alive(f.object.object) || besides(start, way, range, f.at) > 25) continue;
+        Vec3 at = poseOf(f.transform.object).at;
+        if (besides(start, way, range, at) > 3.5f) continue;
+        if (Body* b = thing(f.object.object, f.id)) along(*b, start, way, range, out);
+    }
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.farness < b.farness; });
+    return out;
+}
+
+static std::string markOf(const Body& b, int site, char state) {
+    const Site& s = b.sites[site];
+    Mark m;
+    m.thing = b.group < 0;
+    m.id = m.thing ? b.id : world.base[b.group] + site;
+    m.pane = m.thing ? site : 0;
+    m.state = state;
+    squeeze(s.flat.rim, s.hit, m.x, m.y);
+    return packMark(m);
+}
+
+static void ask(const Body& b, int site, float strength) {
+    int power = std::clamp((int)std::lround(strength * 20), 1, 40);
+    world.turn = world.turn % 4000 + 1;
+    world.asks.push_back(packNumber(world.turn, 2) + markOf(b, site, packNumber(power, 1)[0]));
+    while (world.asks.size() > 10) world.asks.pop_front();
+}
+
+static bool ownPlace(const Body& b, Vec3 at) {
+    if (b.group < 0) return !il::isA(b.thing.object, il::cls("ScheduleOne.Vehicles", "LandVehicle")) || il::get<bool>(b.thing.object, "<IsPlayerOwned>k__BackingField", false);
+    Object* owned = nullptr;
+    il::getStatic(il::cls("ScheduleOne.Property", "Property"), "OwnedProperties", &owned);
+    for (Object* property : il::list(owned))
+        if (il::alive(property) && il::value(il::call(property, "DoBoundsContainPoint", {&at}), false)) return true;
+    return false;
+}
+
+static void witnessed() {
+    Object* player = world.player.object;
+    Object* seen = il::alive(player) ? il::get<Object*>(player, "Visibility", nullptr) : nullptr;
+    if (!il::alive(seen)) return;
+    int vandalizing = 3;
+    float lasting = 2.5f;
+    il::call(seen, "ApplyState", {il::str("leetglass"), &vandalizing, &lasting});
+}
+
+static void show(Body& b, int site, Vec3 push, float force) {
+    Site& s = b.sites[site];
+    redraw(b);
+    Pose pose = frameOf(b, s.owner);
+    Vec3 at = pose.out(s.flat.at(s.hit));
+    float away = touching(at);
+    if (away < 70) play(s.state == Broken ? Noise::Shatter : Noise::Crack, at, s.state == Broken ? 1.f : 0.6f);
+    if (s.state == Broken && away < 60) burst(s.flat, pose, s.hit, push, force, seedOf(b, site) + s.since, s.pane->flags & Open, shardCount(s.flat));
+}
+
+static bool strike(Body& b, int site, cut::P at, float strength, Vec3 push, float force, bool mine) {
+    Site& s = b.sites[site];
+    bool changed = strain(s, at, strength);
+    if (!world.host) {
+        s.guessed = GetTickCount();
+        cut::P kept = s.hit;
+        s.hit = cut::settle(s.flat.rim, at);
+        ask(b, site, strength);
+        s.hit = kept;
+    }
+    if (!changed) {
+        if (s.state == Cracked) play(Noise::Crack, frameOf(b, s.owner).out(s.flat.at(s.hit)), 0.45f);
+        return false;
+    }
+    s.since = world.minutes;
+    show(b, site, push, force);
+    if (mine && s.state == Broken && !ownPlace(b, frameOf(b, s.owner).out(s.flat.at(s.hit)))) witnessed();
+    static bool told;
+    if (!told) told = true, logf("glass: first pane %s, group %d", s.state == Broken ? "shattered" : "cracked", b.group);
+    return s.state == Broken;
+}
+
+static void shoot(Vec3 start, Vec3 way, float range) {
+    closeAgain();
+    way = unit(way);
+    bool mine = touching(start) < 2.2f;
+    if (!mine && !world.host) return;
+    Vec3 clear = start;
+    float strength = mine ? bulletStrength(world.damage) : 0.55f;
+    for (auto& f : trace(start, way, std::min(range, 250.f))) {
+        Site& s = f.body->sites[f.site];
+        bool fixture = f.body->group >= 0, open = s.pane->flags & Open;
+        Vec3 at = start + way * f.farness;
+        float slack = std::min(fixture ? 0.3f : 0.7f, f.farness);
+        if (length(at - clear) > slack && blocked(clear, at - way * slack)) return;
+        if (s.state != Broken) {
+            if (!mine && GetTickCount() - s.asked < 1500) return;
+            if (!mine) s.foreign = GetTickCount();
+            strike(*f.body, f.site, f.at, strength, way, 4.2f, mine);
+        }
+        if (!open) return;
+        openFor(at, turned(frameOf(*f.body, s.owner).turn, s.flat.n));
+        clear = at + way * 0.05f;
+    }
+}
+
+static void swing(float range, float strength, bool blunt) {
+    if (dot(world.look, world.look) < 0.5f) return;
+    for (auto& f : trace(world.eye, world.look, range + 0.25f)) {
+        Site& s = f.body->sites[f.site];
+        if (s.state == Broken) continue;
+        Vec3 at = world.eye + world.look * f.farness;
+        float slack = std::min(0.35f, f.farness);
+        if (!blocked(world.eye, at - world.look * slack)) strike(*f.body, f.site, f.at, strength, world.look, blunt ? 3.4f : 2.4f, true);
+        return;
+    }
+}
+
+using TrailFn = void (*)(Object*, Vec3*, Vec3*, float, float, int, Method*);
+using SwingFn = void (*)(Object*, float, Method*);
+using BlastFn = void (*)(Object*, Vec3*, float*, Method*);
+static TrailFn originalTrail;
+static SwingFn originalMelee, originalPunch;
+static BlastFn originalBlast;
+
+static void onTrail(Object* self, Vec3* start, Vec3* way, float speed, float range, int mask, Method* m) {
+    if (running()) shoot(*start, *way, range);
+    originalTrail(self, start, way, speed, range, mask, m);
+}
+
+static void onMelee(Object* self, float power, Method* m) {
+    if (running()) {
+        float low = il::get<float>(self, "MinDamage", 10.f), high = il::get<float>(self, "MaxDamage", 30.f);
+        bool blunt = il::get<int>(self, "ImpactType", 1) == 1;
+        swing(il::get<float>(self, "Range", 1.25f), swingStrength(low + (high - low) * std::clamp(power, 0.f, 1.f), blunt), blunt);
+    }
+    originalMelee(self, power, m);
+}
+
+static void onPunch(Object* self, float power, Method* m) {
+    if (running()) swing(1.25f, fistStrength(power), false);
+    originalPunch(self, power, m);
+}
+
+static void onBlast(Object* self, Vec3* origin, float* blast, Method* m) {
+    Vec3 from = *origin;
+    float radius = std::clamp(blast[0], 0.f, 30.f);
+    originalBlast(self, origin, blast, m);
+    if (!running() || !world.host) return;
+    auto& groups = data().groups;
+    for (int i = 0; i < (int)groups.size() && world.late.size() < 60; i++) {
+        if (length(groups[i].centre - from) > groups[i].radius + radius) continue;
+        Body* b = scenery(i);
+        for (int k = 0; b && k < (int)b->sites.size(); k++) {
+            Site& s = b->sites[k];
+            Vec3 middle = frameOf(*b, s.owner).out(s.flat.at(cut::middle(s.flat.rim)));
+            float away = length(middle - from);
+            if (away < radius && standing(*b, s)) world.late.push_back({i, k, cut::middle(s.flat.rim), unit(middle - from)});
+        }
+    }
+}
+
+static void hook() {
+    static bool tried;
+    if (tried) return;
+    tried = true;
+    auto one = [](const char* what, Method* m, void* to, void** from) {
+        bool ok = m && il::detour(il::code(m), to, from);
+        logf("glass: %s hook %s", what, ok ? "ok" : "failed");
+    };
+    one("bullet", il::method(il::cls("ScheduleOne.FX", "FXManager"), "CreateBulletTrail", 5), (void*)onTrail, (void**)&originalTrail);
+    one("melee", il::method(il::cls("ScheduleOne.Equipping", "Equippable_MeleeWeapon"), "ExecuteHit", 1), (void*)onMelee, (void**)&originalMelee);
+    one("punch", il::method(il::cls("ScheduleOne.Combat", "PunchController"), "ExecuteHit", 1), (void*)onPunch, (void**)&originalPunch);
+    one("explosion", il::method(il::cls("ScheduleOne.Combat", "Explosion"), "Initialize", 2), (void*)onBlast, (void**)&originalBlast);
+}
+
+static Quat facing(Vec3 u, Vec3 v, Vec3 n) {
+    float trace = u.x + v.y + n.z;
+    if (trace > 0) {
+        float s = std::sqrt(trace + 1) * 2;
+        return {(v.z - n.y) / s, (n.x - u.z) / s, (u.y - v.x) / s, s / 4};
+    }
+    if (u.x > v.y && u.x > n.z) {
+        float s = std::sqrt(1 + u.x - v.y - n.z) * 2;
+        return {s / 4, (v.x + u.y) / s, (n.x + u.z) / s, (v.z - n.y) / s};
+    }
+    if (v.y > n.z) {
+        float s = std::sqrt(1 + v.y - u.x - n.z) * 2;
+        return {(v.x + u.y) / s, s / 4, (n.y + v.z) / s, (n.x - u.z) / s};
+    }
+    float s = std::sqrt(1 + n.z - u.x - v.y) * 2;
+    return {(n.x + u.z) / s, (n.y + v.z) / s, s / 4, (u.y - v.x) / s};
+}
+
+static void listNear() {
+    static DWORD last;
+    if (GetTickCount() - last < 300) return;
+    last = GetTickCount();
+    std::vector<std::pair<float, std::pair<int, int>>> found;
+    auto& groups = data().groups;
+    for (int i = 0; i < (int)groups.size(); i++) {
+        if (touching(groups[i].centre) > groups[i].radius + 12) continue;
+        for (int k = 0; k < (int)groups[i].panes.size(); k++) {
+            const Pane& p = groups[i].panes[k];
+            if (!(p.flags & Breakable) || groups[i].refs[p.owner].moves) continue;
+            float away = touching(p.rim[0]);
+            if (away < 12) found.push_back({away, {i, k}});
+        }
+    }
+    std::sort(found.begin(), found.end());
+    if (found.size() > 8) found.resize(8);
+    world.nearness.clear();
+    for (auto& f : found) world.nearness.push_back(f.second);
+}
+
+static void bumped(Body& b, int site) {
+    Site& s = b.sites[site];
+    if (!standing(b, s) || GetTickCount() - s.bumped < 400) return;
+    cut::P low = s.flat.rim[0], high = low;
+    for (cut::P p : s.flat.rim) low = {std::min(low.x, p.x), std::min(low.y, p.y)}, high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+    Vec3 centre = s.flat.at(cut::mix(low, high, 0.5f)), half{(high.x - low.x) / 2, (high.y - low.y) / 2, 0.45f};
+    for (Object* c : around(centre, half, facing(s.flat.u, s.flat.v, s.flat.n), movers)) {
+        Object* rb = il::alive(c) ? il::call(c, "get_attachedRigidbody") : nullptr;
+        if (!il::alive(rb) || il::value(il::call(rb, "get_isKinematic"), true)) continue;
+        Vec3 speed = il::value(il::call(rb, "get_velocity"), Vec3{});
+        Vec3 at = poseOf(transformOf(rb)).at;
+        float towards = dot(speed, s.flat.n) * (dot(at - centre, s.flat.n) > 0 ? -1.f : 1.f);
+        float strength = bumpStrength(il::value(il::call(rb, "get_mass"), 1.f), towards);
+        if (strength <= 0) continue;
+        s.bumped = GetTickCount();
+        strike(b, site, s.flat.flatten(at), strength, unit(speed), std::min(length(speed) * 0.45f, 6.f), touching(at) < 6);
+        return;
+    }
+}
+
+static void watchMovers() {
+    static size_t turn;
+    listNear();
+    for (int i = 0; i < 4 && i < (int)world.nearness.size(); i++) {
+        auto [group, site] = world.nearness[turn++ % world.nearness.size()];
+        if (Body* b = scenery(group)) bumped(*b, site);
+    }
+}
+
+static void mendPane(Body& b, int site) {
+    Site& s = b.sites[site];
+    s.state = Whole, s.strain = 0, s.guessed = 0;
+    for (auto& o : b.sites)
+        if (o.state != Whole) return redraw(b);
+    mend(b);
+}
+
+static void repair() {
+    static DWORD last;
+    if (GetTickCount() - last < 1500) return;
+    last = GetTickCount();
+    std::erase_if(bodies(), [](auto& b) { return b->group < 0 && !il::alive(b->thing.object); });
+    if (!world.host) return;
+    int fixed = 0;
+    for (auto& b : bodies())
+        for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
+            Site& s = b->sites[i];
+            int old = world.minutes - s.since;
+            if (s.state == Whole || (old >= 0 && old < dayLong)) continue;
+            bool nearness = touching(frameOf(*b, s.owner).out(s.flat.origin)) < 18;
+            if (nearness && old >= 0 && old < dayLong + 240) continue;
+            mendPane(*b, i);
+            if (++fixed >= 6) return;
+        }
+    if (fixed) logf("glass: %d panes repaired after a day", fixed);
+}
+
+static Class* cLobbies() { return il::cls("Steamworks", "SteamMatchmaking"); }
+static uint64_t lobbyId() {
+    Object* l = il::singleton(il::cls("ScheduleOne.Networking", "Lobby"));
+    return l ? il::value(il::call(l, "get_LobbyID"), uint64_t(0)) : 0;
+}
+
+static std::string heading() {
+    char text[24];
+    snprintf(text, sizeof text, "1;%08x;", data().print);
+    return text;
+}
+
+static void publish(uint64_t lobby) {
+    std::string text = "0";
+    if (enabled) {
+        text = heading();
+        for (auto& b : bodies())
+            for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
+                if (b->sites[i].state == Whole || (b->group < 0 && (b->id < 0 || i > 63))) continue;
+                std::string one = markOf(*b, i, b->sites[i].state == Broken ? 'b' : 'c');
+                if (text.size() + one.size() < listRoom) text += one;
+            }
+    }
+    if (text == world.published) return;
+    if (il::value(il::callStatic(cLobbies(), "SetLobbyData", {&lobby, il::str(listKey), il::str(text)}), false)) world.published = text;
+}
+
+static Body* bodyFor(const Mark& m, int& site) {
+    if (!m.thing) {
+        auto it = std::upper_bound(world.base.begin(), world.base.end(), m.id);
+        int group = int(it - world.base.begin()) - 1;
+        if (group < 0 || group >= (int)data().groups.size()) return nullptr;
+        site = m.id - world.base[group];
+        Body* b = site < (int)data().groups[group].panes.size() ? scenery(group) : nullptr;
+        return b;
+    }
+    for (auto& f : world.furniture)
+        if (f.id == m.id && il::alive(f.object.object)) {
+            Body* b = thing(f.object.object, f.id);
+            site = m.pane;
+            return b && site < (int)b->sites.size() ? b : nullptr;
+        }
+    return nullptr;
+}
+
+static void receive(uint64_t lobby) {
+    std::string text = il::text(il::callStatic(cLobbies(), "GetLobbyData", {&lobby, il::str(listKey)}));
+    std::string head = heading();
+    bool allowed = text.size() <= listRoom + 64 && text.rfind(head, 0) == 0;
+    if (allowed != world.allowed) logf("glass: the host %s", allowed ? "shares broken windows" : "has no matching breakable glass, windows stay whole");
+    world.allowed = allowed;
+    std::set<std::pair<Body*, int>> listed;
+    size_t at = head.size();
+    int changed = 0;
+    for (Mark m; allowed && readMark(text, at, m);) {
+        int site = 0;
+        Body* b = bodyFor(m, site);
+        if (!b) continue;
+        listed.insert({b, site});
+        Site& s = b->sites[site];
+        State want = m.state == 'b' ? Broken : Cracked;
+        if (s.state == want || (s.state == Broken && s.guessed && GetTickCount() - s.guessed < 8000) || ++changed > 24) continue;
+        s.state = want;
+        s.strain = want == Broken ? 1.f : 0.55f;
+        s.hit = unsqueeze(s.flat.rim, m.x, m.y);
+        Vec3 out = turned(frameOf(*b, s.owner).turn, s.flat.n);
+        if (world.synced) show(*b, site, out * -1, 3);
+        else redraw(*b);
+    }
+    world.synced |= allowed && changed <= 24;
+    for (auto& b : bodies())
+        for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
+            Site& s = b->sites[i];
+            if (s.state == Whole || listed.count({b.get(), i}) || (s.guessed && GetTickCount() - s.guessed < 8000)) continue;
+            mendPane(*b, i);
+        }
+}
+
+static void hear(uint64_t who, const std::string& text) {
+    std::string head = heading();
+    if (text.empty()) {
+        world.heard[who] = 0;
+        return;
+    }
+    if (text.size() > 400 || text.rfind(head, 0) != 0) return;
+    bool known = world.heard.count(who);
+    int last = known ? world.heard[who] : 0, newest = last;
+    for (size_t at = head.size(); at + 2 < text.size();) {
+        int turn = readNumber(text, at, 2);
+        at += 2;
+        Mark m;
+        if (turn < 0 || !readMark(text, at, m)) break;
+        int step = (turn - last + 4000) % 4000;
+        if (known && (step == 0 || step > 2000)) continue;
+        newest = turn;
+        if (!known) continue;
+        int site = 0, power = readNumber(std::string(1, m.state), 0, 1);
+        Body* b = bodyFor(m, site);
+        if (!b || power <= 0 || !standing(*b, b->sites[site])) continue;
+        Site& s = b->sites[site];
+        s.asked = GetTickCount();
+        if (GetTickCount() - s.foreign < 1500) continue;
+        Vec3 out = turned(frameOf(*b, s.owner).turn, s.flat.n);
+        strike(*b, site, unsqueeze(s.flat.rim, m.x, m.y), std::min(power / 20.f, 1.5f), out * -1, 3.2f, false);
+    }
+    world.heard[who] = newest;
+}
+
+static void listen(uint64_t lobby) {
+    int count = std::min(il::value(il::callStatic(cLobbies(), "GetNumLobbyMembers", {&lobby}), 0), 32);
+    Object* mine = il::callStatic(il::cls("Steamworks", "SteamUser"), "GetSteamID");
+    uint64_t me = il::value(mine, uint64_t(0));
+    for (int i = 0; i < count; i++) {
+        uint64_t who = il::value(il::callStatic(cLobbies(), "GetLobbyMemberByIndex", {&lobby, &i}), uint64_t(0));
+        if (who && who != me) hear(who, il::text(il::callStatic(cLobbies(), "GetLobbyMemberData", {&lobby, &who, il::str(askKey)})));
+    }
+}
+
+static void share() {
+    static DWORD last;
+    if (GetTickCount() - last < 350) return;
+    last = GetTickCount();
+    uint64_t lobby = lobbyId();
+    if (!lobby) {
+        world.allowed = false;
+        return;
+    }
+    if (world.host) {
+        if (enabled) listen(lobby);
+        return publish(lobby);
+    }
+    receive(lobby);
+    std::string text;
+    if (!world.asks.empty()) {
+        text = heading();
+        for (auto& a : world.asks) text += a;
+    }
+    if (text == world.asked) return;
+    world.asked = text;
+    il::callStatic(cLobbies(), "SetLobbyMemberData", {&lobby, il::str(askKey), il::str(text)});
+}
+
+static void readClock() {
+    static DWORD last;
+    if (GetTickCount() - last < 1000) return;
+    last = GetTickCount();
+    Object* time = il::singleton(il::cls("ScheduleOne.GameTime", "TimeManager"));
+    if (time) world.minutes = il::value(il::call(time, "GetTotalMinSum"), world.minutes);
+}
+
+static void begin(bool host) {
+    world.host = host;
+    world.allowed = world.synced = false;
+    world.published.clear();
+    world.asked = "?";
+    world.asks.clear();
+    world.turn = 0;
+    world.heard.clear();
+}
+
+static void enter(const Frame& f) {
+    hook();
+    world.base.clear();
+    int sum = 0;
+    for (auto& g : data().groups) world.base.push_back(sum), sum += (int)g.panes.size();
+    begin(f.host);
+    warm();
+    for (int i = 0; i < LookCount; i++) look(i);
+    world.active = true;
+}
+
+static void wipe() {
+    closeAgain();
+    world.late.clear();
+    for (auto& b : bodies())
+        if (!b->failed) mend(*b);
+    forget();
+    clearShards();
+}
+
+static void leave() {
+    world.active = false;
+    closeAgain();
+    forget();
+    clearShards();
+    quiet();
+    world.camera.set(nullptr), world.player.set(nullptr);
+    for (auto& f : world.furniture) f.object.set(nullptr), f.transform.set(nullptr);
+    world.furniture.clear();
+    world.late.clear();
+    world.nearness.clear();
+}
+
+static void tick(const Frame& f) {
+    static bool was = true;
+    if (dirty.exchange(false)) save();
+    if (!world.active || data().groups.empty()) return;
+    if (f.host != world.host) begin(f.host);
+    closeAgain();
+    world.player.set(f.player);
+    if (Object* t = transformOf(f.camera)) {
+        Pose p = poseOf(t);
+        world.eye = p.at, world.look = turned(p.turn, {0, 0, 1});
+    }
+    world.damage = il::alive(f.gun) ? il::get<float>(f.gun, "Damage", 0.f) : 0;
+    if (was && !enabled) wipe();
+    was = enabled;
+    share();
+    if (!running()) {
+        if (!enabled) return;
+        for (auto& b : bodies())
+            for (auto& s : b->sites)
+                if (s.state != Whole) return wipe();
+        return;
+    }
+    readClock();
+    listFurniture();
+    for (int i = 0; i < 2 && !world.late.empty(); i++) {
+        Late l = world.late.front();
+        world.late.pop_front();
+        if (Body* b = scenery(l.group); b && standing(*b, b->sites[l.site])) strike(*b, l.site, l.at, 1.2f, l.push, 6, false);
+    }
+    if (!f.paused) watchMovers();
+    repair();
+    fly(f.paused ? 0 : f.dt);
+}
+
+static void settings() {
+    static const std::vector<std::string> names = {"Few", "Normal", "Many"};
+    bool on = enabled;
+    if (ui::gameTick("Breakable glass", on)) enabled = on, dirty = true;
+    int pick = amount;
+    if (ui::gameDropdown("Glass shards", names, pick)) amount = std::clamp(pick, 0, 2), dirty = true;
+    ui::hintText("Windows, vehicle glass and cabinets crack and shatter. Repaired after a day. In a shared game the host decides.");
+}
+}
+
+extern const Module glassModule;
+const Module glassModule = {.name = "Glass", .load = panes::load, .save = panes::save, .enter = panes::enter, .tick = panes::tick, .leave = panes::leave, .settings = panes::settings};

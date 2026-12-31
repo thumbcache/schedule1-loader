@@ -1,0 +1,96 @@
+#include "glass_break.hpp"
+
+namespace panes {
+bool meets(const Flat& flat, const Pose& pose, bool both, Vec3 start, Vec3 way, float range, float& farness, cut::P& at) {
+    Vec3 from = pose.in(start), dir = unturned(pose.turn, way);
+    float slope = dot(dir, flat.n);
+    if (std::fabs(slope) < 0.02f || (slope > 0 && !both)) return false;
+    float t = dot(flat.origin - from, flat.n) / slope;
+    at = flat.flatten(from + dir * t);
+    if (!flat.tris.empty())
+        for (int i = 0; i < 3; i++) {
+            float height = flat.lift(at);
+            t = (dot(flat.origin - from, flat.n) + height) / slope;
+            at = flat.flatten(from + dir * t);
+        }
+    if (t < 0 || t > range || !cut::inside(flat.rim, at)) return false;
+    farness = t;
+    return true;
+}
+
+bool strain(Site& site, cut::P at, float strength) {
+    if (site.state == Broken || strength <= 0 || !(site.pane->flags & Breakable)) return false;
+    State was = site.state;
+    site.strain += strength;
+    site.state = site.strain >= 1 ? Broken : Cracked;
+    if (site.state == was) return false;
+    site.hit = cut::settle(site.flat.rim, at);
+    return true;
+}
+
+float bulletStrength(float damage) { return damage >= 55 ? 1.f : 0.55f; }
+float swingStrength(float damage, bool blunt) { return std::min(0.3f + damage / 70 + (blunt ? 0.15f : 0.f), 1.5f); }
+float fistStrength(float power) { return 0.25f + 0.45f * std::clamp(power, 0.f, 1.f); }
+
+float bumpStrength(float mass, float speed) {
+    if (speed < 3.5f) return 0;
+    float push = mass * speed;
+    return push > 8 ? 1.2f : push > 1 ? 0.55f : 0;
+}
+
+static constexpr char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+std::string packNumber(int value, int count) {
+    std::string out(count, 'A');
+    for (int i = count - 1; i >= 0; i--) out[i] = digits[value & 63], value >>= 6;
+    return out;
+}
+
+int readNumber(const std::string& text, size_t at, int count) {
+    if (at + count > text.size()) return -1;
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+        size_t digit = std::string_view(digits, 64).find(text[at + i]);
+        if (digit == std::string_view::npos) return -1;
+        value = value << 6 | (int)digit;
+    }
+    return value;
+}
+
+std::string packMark(const Mark& m) {
+    std::string out = m.thing ? "t" + packNumber(m.id, 4) + packNumber(m.pane, 1) : "s" + packNumber(m.id, 3);
+    return out + packNumber(m.x, 1) + packNumber(m.y, 1) + m.state;
+}
+
+bool readMark(const std::string& text, size_t& at, Mark& m) {
+    if (at >= text.size() || (text[at] != 's' && text[at] != 't')) return false;
+    m.thing = text[at++] == 't';
+    int wide = m.thing ? 4 : 3;
+    m.id = readNumber(text, at, wide);
+    at += wide;
+    m.pane = m.thing ? readNumber(text, at++, 1) : 0;
+    int x = readNumber(text, at, 1), y = readNumber(text, at + 1, 1);
+    at += 2;
+    if (m.id < 0 || m.pane < 0 || x < 0 || y < 0 || at >= text.size()) return false;
+    m.x = (uint8_t)x, m.y = (uint8_t)y, m.state = text[at++];
+    return true;
+}
+
+static void limits(const cut::Shape& rim, cut::P& low, cut::P& high) {
+    low = high = rim[0];
+    for (cut::P p : rim) low = {std::min(low.x, p.x), std::min(low.y, p.y)}, high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+}
+
+void squeeze(const cut::Shape& rim, cut::P at, uint8_t& x, uint8_t& y) {
+    cut::P low, high;
+    limits(rim, low, high);
+    auto part = [](float v, float a, float b) { return (uint8_t)std::clamp(std::lround((v - a) / std::max(b - a, 1e-4f) * 63), 0l, 63l); };
+    x = part(at.x, low.x, high.x), y = part(at.y, low.y, high.y);
+}
+
+cut::P unsqueeze(const cut::Shape& rim, uint8_t x, uint8_t y) {
+    cut::P low, high;
+    limits(rim, low, high);
+    return cut::settle(rim, {low.x + (high.x - low.x) * x / 63, low.y + (high.y - low.y) * y / 63});
+}
+}

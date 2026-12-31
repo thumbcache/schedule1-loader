@@ -10,4 +10,11 @@ It looks for updates every time you open it. **Remove** takes the mod out again 
 
 Everybody who plays together needs the same version.
 
-Not made by or connected to the developer of Schedule I. Credits for models and textures are in [CREDITS.md](CREDITS.md). The Loader uses the font Nunito, see [OFL.txt](OFL.txt).
+## Source
+
+- `mod/src` is the code of the mod, built as `version.dll`. It uses [Dear ImGui](https://github.com/ocornut/imgui) and [MinHook](https://github.com/TsudaKageyu/minhook), which are not included here.
+- `loader/src` is the code of Leet Loader.
+
+Build files and the tools that make the models and textures are not included.
+
+Not made by or connected to the developer of Schedule I. Credits for models and textures are in [CREDITS.md](CREDITS.md). The Loader uses the font Nunito, see [OFL.txt](OFL.txt). The mod uses [Open Sans](https://github.com/googlefonts/opensans) and [Roboto](https://github.com/googlefonts/roboto).
