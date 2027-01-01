@@ -32,7 +32,7 @@ static bool button(const char* label, ImVec2 at, float w, bool can, bool main) {
 }
 
 static void amount(const char* title, int& value, int least) {
-    static const int steps[] = {0, 20, 50, 100, 200, 300, 500};
+    static const int steps[] = {0, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000, 10000000, 50000000};
     ImGui::PushID(title);
     ImVec2 p = box(44, 0.08f);
     float w = ImGui::GetContentRegionAvail().x / G;
@@ -83,9 +83,9 @@ static void sideRow(const View& v, bool first) {
     line(p, 14, 21, f.name, 17);
     line(p, 14, 45, fit(f.about, 12, (w - 360) * G), 12, faint);
     right(p, w - 236, 21, times(odds), 17);
-    right(p, w - 236, 45, "Pays " + dollars(int(wagered * odds)), 12, faint);
+    right(p, w - 236, 45, "Pays " + dollars(paysOn(wagered, odds)), 12, faint);
     std::string label = "Bet " + dollars(wagered);
-    bool can = v.cash >= wagered && v.board.betted < betsPerNight && v.people;
+    bool can = v.cash >= wagered && v.people;
     if (button(label.c_str(), {p.x + (w - 214) * G, p.y + 17 * G}, 200, can, true)) act("wager " + std::to_string(first) + " " + std::to_string(wagered));
     below(p, 69);
     ImGui::PopID();
@@ -108,7 +108,7 @@ void panel(const View& v, float shown) {
     else betPage(v);
     endGameContent();
     const Board& b = v.board;
-    std::string left = tab == 0 ? std::to_string(std::max(0, boutsPerNight - b.fought)) + " bouts left tonight, " + std::to_string(b.won) + " won, " + std::to_string(b.lost) + " lost" : std::to_string(std::max(0, betsPerNight - b.betted)) + " bets left tonight";
+    std::string left = tab == 0 ? std::to_string(std::max(0, boutsPerNight - b.fought)) + " bouts left tonight, " + std::to_string(b.won) + " won, " + std::to_string(b.lost) + " lost" : std::to_string(b.betted) + (b.betted == 1 ? " bet tonight" : " bets tonight");
     write(inside(20, h - 34), fit(left + ". You have " + money(v.cash), 13, (w - 170) * G).c_str(), 13, tone(faint));
     ImGui::SetCursorScreenPos(inside(w - 134, h - 50));
     if (press("Close", {114 * G, 34 * G}, Press::Plain)) close();

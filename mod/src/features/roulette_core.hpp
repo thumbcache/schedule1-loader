@@ -20,8 +20,9 @@ int payout(Kind kind);
 std::string nameOf(int spot);
 inline bool covers(const Spot& s, int number) { return s.numbers >> number & 1; }
 
-struct Limits { int least, most, chips[4]; };
-inline constexpr Limits limits[] = {{10, 1000, {10, 50, 100, 500}}, {500, 5000, {100, 500, 1000, 2500}}};
+inline constexpr int chipKinds = 10, ceiling = 50000000;
+struct Limits { int least, most, chips[chipKinds]; };
+inline constexpr Limits limits[] = {{10, ceiling, {10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000, 1000000}}, {500, ceiling, {100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 1000000, 10000000}}};
 
 struct Chip { int spot = 0, amount = 0; };
 using Slip = std::vector<Chip>;

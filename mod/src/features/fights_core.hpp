@@ -13,7 +13,7 @@ struct Fighter {
 };
 extern const std::vector<Fighter>& ladder;
 
-inline constexpr int boutsPerNight = 3, betsPerNight = 5, mostBet = 500, leastBet = 20;
+inline constexpr int boutsPerNight = 3, mostBet = 50000000, leastBet = 20;
 inline constexpr float fitEnough = 60, downAt = 20, wakesWith = 40, longest = 180, hurryTime = 25, ringWide = 4.4f;
 
 enum class Kind { None, Mine, Theirs };
@@ -45,6 +45,7 @@ int nextUp(const Board& b);
 bool allowed(const Board& b, int fighter);
 int prizeOf(const Board& b, int fighter);
 float ownOdds(const Board& b, int fighter);
+int paysOn(int bet, float odds);
 float oddsOf(const Card& c, bool first);
 Answer enter(Board& b, int fighter, int bet, float cash, float health);
 Answer wager(Board& b, bool first, int bet, float cash, const Dice& dice);

@@ -15,7 +15,7 @@
 namespace carsound {
 static constexpr int most = 4, popCount = 7;
 static constexpr float reach = 75;
-enum Voice { EngineLow, EngineHigh, Squeal, Scrub, Road, Wet, Bang, Release, Voices };
+enum Voice { EngineLow, EngineHigh, CoastLow, CoastHigh, Wind, Starter, Squeal, Scrub, Road, Wet, Bang, Release, Voices };
 
 static std::atomic<bool> on{true}, dirty{false};
 static std::atomic<float> loudness{1};
@@ -90,8 +90,9 @@ static bool warm() {
         all << in.rdbuf(), loops = readLoops(all.str());
         auto add = [](const std::string& name) { clips.push_back(std::make_unique<Clip>()), clips.back()->file = name; };
         for (auto& l : loops) add(l.file);
+        for (auto& l : loops) add(l.file + "c");
         for (int i = 0; i < popCount; i++) add("pop_" + std::to_string(i));
-        for (const char* name : {"release", "squeal", "scrub", "road", "wet"}) add(name);
+        for (const char* name : {"release", "start", "wind", "squeal", "scrub", "road", "wet"}) add(name);
         failed = loops.empty();
         if (failed) logf("car sounds: no recordings found");
         return false;
@@ -195,8 +196,8 @@ static void run(Car& c, Voice voice, int which, float loud, float pitch, bool ow
 }
 
 static void once(Car& c, const Shot& shot, bool own) {
-    Voice voice = shot.release ? Release : Bang;
-    int which = shot.release ? clip("release") : clip("pop_" + std::to_string((c.state.seed >> 11) % popCount));
+    Voice voice = shot.start ? Starter : shot.release ? Release : Bang;
+    int which = shot.start ? clip("start") : shot.release ? clip("release") : clip("pop_" + std::to_string((c.state.seed >> 11) % popCount));
     Speaker& s = c.speakers[voice];
     Object* v = which < 0 ? nullptr : speaker(s, which, false, own);
     if (!v) return;
@@ -225,8 +226,14 @@ static void drive(Car& c, Object* mine, float dt) {
     Mix m = mixOf(loops, c.state, *c.engine);
     int even = m.low >= 0 && m.low % 2 == 0 ? m.low : m.high, odd = even == m.low ? m.high : m.low;
     bool lowEven = even == m.low;
-    run(c, EngineLow, even, lowEven ? m.lowLoud : m.highLoud, lowEven ? m.lowPitch : m.highPitch, own);
-    run(c, EngineHigh, odd, lowEven ? m.highLoud : m.lowLoud, lowEven ? m.highPitch : m.lowPitch, own);
+    float evenLoud = lowEven ? m.lowLoud : m.highLoud, oddLoud = lowEven ? m.highLoud : m.lowLoud, evenPitch = lowEven ? m.lowPitch : m.highPitch, oddPitch = lowEven ? m.highPitch : m.lowPitch;
+    float pull = own ? std::sin(m.pull * 1.5708f) : 1, coast = own ? std::cos(m.pull * 1.5708f) : 0;
+    int shift = (int)loops.size();
+    run(c, EngineLow, even, evenLoud * pull, evenPitch, own);
+    run(c, EngineHigh, odd, oddLoud * pull, oddPitch, own);
+    run(c, CoastLow, even < 0 ? -1 : even + shift, evenLoud * coast, evenPitch, own);
+    run(c, CoastHigh, odd < 0 ? -1 : odd + shift, oddLoud * coast, oddPitch, own);
+    run(c, Wind, clip("wind"), own ? windOf(in.speed) : 0, 0.85f + 0.3f * std::min(1.f, std::fabs(in.speed) / 220), own);
 
     int sliding = 0;
     float slide = 0;
@@ -286,6 +293,11 @@ static void tick(const Frame& f) {
     if ((look -= f.dt) <= 0 || (mine && !cars_.count(mine))) look = 0.4f, readRain(), choose(f, mine);
     for (auto& [v, c] : cars_)
         if (il::alive(v) && !f.paused) drive(*c, mine, f.dt);
+}
+
+float shifting(Object* vehicle) {
+    auto found = cars_.find(vehicle);
+    return !on || found == cars_.end() ? 0.f : std::clamp(found->second->state.shiftRest / 0.25f, 0.f, 1.f);
 }
 
 static void settings() {

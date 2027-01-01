@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace party {
-inline constexpr int modVersion = 160;
+inline constexpr int modVersion = 170;
 inline constexpr int olderMod = 1;
 
 enum class Stage { Idle, Connecting, Waiting, Prologue, HostLoading, SigningIn, Loading, Joined, Failed };

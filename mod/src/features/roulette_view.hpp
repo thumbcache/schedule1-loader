@@ -74,8 +74,8 @@ struct ChipPose {
     P3 at;
     float turn = 0, lean = 0, size = 1;
 };
-inline constexpr int kinds = 6, mostChips = 220, tallest = 14;
-inline constexpr int worth[kinds] = {10, 50, 100, 500, 1000, 2500};
+inline constexpr int kinds = 14, mostChips = 220, tallest = 14;
+inline constexpr int worth[kinds] = {10, 50, 100, 500, 1000, 2500, 5000, 10000, 50000, 100000, 500000, 1000000, 5000000, 10000000};
 inline constexpr int colours = 6, mostWon = 50, mostPaid = 8, paidTall = 4;
 struct Pile {
     int spot = 0, slot = 0, colour = 0, count = 0;

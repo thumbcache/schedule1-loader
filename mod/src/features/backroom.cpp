@@ -278,7 +278,7 @@ static void draw() {
 static void settings() {
     bool on = options.on;
     if (ui::gameTick("Casino back room", on)) options.on = on, dirty = true;
-    ui::hintText("Blackjack for $500 to $5,000 a hand behind the door under the casino stairs, 6 pm to 4 am, ten hands a night. Invitation: rank Bagman, or $2,000 won at the casino's own card tables. Host only.");
+    ui::hintText("Blackjack from $500 to $10 million a hand behind the door under the casino stairs, 6 pm to 4 am, as many hands as you like. Invitation: rank Bagman, or $2,000 won at the casino's own card tables. Host only.");
 }
 
 static void demo() {

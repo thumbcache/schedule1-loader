@@ -3,8 +3,8 @@
 #include <vector>
 
 namespace backroom {
-inline constexpr int handsPerNight = 10, nightStop = 15000, wonEnough = 2000, rankEnough = 4;
-inline constexpr int bets[] = {500, 1000, 2500, 5000};
+inline constexpr int wonEnough = 2000, rankEnough = 4;
+inline constexpr int bets[] = {500, 1000, 5000, 10000, 50000, 100000, 1000000, 10000000};
 
 enum class Phase { None, Playing, Done };
 enum class Result { None, Natural, Win, Push, Lose, Bust };

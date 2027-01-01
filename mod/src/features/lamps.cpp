@@ -40,8 +40,7 @@ static Class* kind() { return il::cls("ScheduleOne.Misc", "ToggleableLight"); }
 static P core(Vec3 v) { return {v.x, v.y, v.z}; }
 static std::string nameOf(Object* o) { return il::alive(o) ? il::text(il::call(o, "get_name")) : ""; }
 static std::vector<Object*> under(Object* root, const char* type) {
-    bool all = true;
-    return il::array(il::call(root, "GetComponentsInChildren", {il::typeOf(unity(type)), &all}, "Type,Boolean"));
+    return il::under(root, unity(type));
 }
 struct Box { Vec3 middle, half; };
 static Box boundsOf(Object* part) { return il::value(il::call(part, "get_bounds"), Box{}); }

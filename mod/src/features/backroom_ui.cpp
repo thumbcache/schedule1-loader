@@ -102,12 +102,12 @@ static void betting(const View& v, float w) {
     static int choice = 0;
     float x = 20;
     for (int i = 0; i < (int)std::size(bets); i++) {
-        std::string label = money((float)bets[i]);
-        if (button(label.c_str(), x, 444, 92, v.cash >= (float)bets[i], i == choice)) choice = i;
-        x += 100;
+        std::string label = bets[i] >= 1000000 ? "$" + std::to_string(bets[i] / 1000000) + "M" : bets[i] >= 1000 ? "$" + std::to_string(bets[i] / 1000) + "k" : "$" + std::to_string(bets[i]);
+        if (button(label.c_str(), x, 444, 62, v.cash >= (float)bets[i], i == choice)) choice = i;
+        x += 69;
     }
-    bool can = v.cash >= (float)bets[choice] && v.table.hands < handsPerNight && v.table.profit < nightStop;
-    if (button("Deal", w - 170, 444, 150, can, true)) act("deal " + std::to_string(bets[choice]));
+    bool can = v.cash >= (float)bets[choice];
+    if (button("Deal", w - 180, 444, 160, can, true)) act("deal " + std::to_string(bets[choice]));
 }
 
 static void playing(const View& v, float w) {
@@ -125,8 +125,7 @@ void panel(const View& v, float shown) {
     if (v.table.hand.phase == Phase::None) betting(v, w);
     else if (v.table.hand.phase == Phase::Playing) playing(v, w);
     const Table& t = v.table;
-    std::string line = std::to_string(std::max(0, handsPerNight - t.hands)) + " hands left tonight, " + (t.profit < 0 ? "down " : "up ") + money((float)std::abs(t.profit)) + ". You have " + money(v.cash);
-    if (t.profit >= nightStop) line = "The house has had enough of you tonight. You have " + money(v.cash);
+    std::string line = std::to_string(t.hands) + (t.hands == 1 ? " hand tonight, " : " hands tonight, ") + (t.profit < 0 ? "down " : "up ") + money((float)std::abs(t.profit)) + ". You have " + money(v.cash);
     write(inside(20, h - 26), fit(line, 13, (w - 170) * G).c_str(), 13, tone(0xBCBCBC));
     ImGui::SetCursorScreenPos(inside(w - 134, h - 44));
     if (press("Close", {114 * G, 34 * G}, Press::Plain)) close();

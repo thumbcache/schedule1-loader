@@ -49,6 +49,7 @@ int prizeOf(const Board& b, int fighter) {
     return fighter < b.beaten ? f.fee + (f.prize - f.fee) / 3 : f.prize;
 }
 float ownOdds(const Board& b, int fighter) { return fighter < b.beaten ? 1.2f : 1.8f; }
+int paysOn(int bet, float odds) { return (int)std::min(2000000000ll, (long long)bet * std::llround(odds * 100) / 100); }
 float oddsOf(const Card& c, bool first) {
     float chance = first ? c.first : 1 - c.first;
     return std::floor(0.9f / chance * 20) / 20;
@@ -75,19 +76,18 @@ Answer enter(Board& b, int fighter, int bet, float cash, float health) {
     int fee = ladder[fighter].fee;
     if (cash < fee + bet) return no("You need " + dollars(fee + bet) + " in cash.");
     Bout& o = open(b, Kind::Mine, fee, bet);
-    o.a = fighter, o.b = -1, o.owed = prizeOf(b, fighter) + (int)std::floor(bet * ownOdds(b, fighter));
+    o.a = fighter, o.b = -1, o.owed = prizeOf(b, fighter) + paysOn(bet, ownOdds(b, fighter));
     b.fought++;
     return {true, "You are up against " + std::string(ladder[fighter].name) + ".", fee + bet};
 }
 
 Answer wager(Board& b, bool first, int bet, float cash, const Dice& dice) {
     if (b.bout.id) return no("One bout at a time.");
-    if (b.betted >= betsPerNight) return no("That was the last one tonight.");
     if (auto bad = badBet(bet, false); !bad.empty()) return no(bad);
     if (cash < bet) return no("You need " + dollars(bet) + " in cash.");
     Bout& o = open(b, Kind::Theirs, 0, bet);
     o.a = b.card.a, o.b = b.card.b, o.firstWins = dice() < b.card.first;
-    o.owed = o.firstWins == first ? (int)std::floor(bet * oddsOf(b.card, first)) : 0;
+    o.owed = o.firstWins == first ? paysOn(bet, oddsOf(b.card, first)) : 0;
     b.betted++;
     return {true, dollars(bet) + " on " + ladder[first ? o.a : o.b].name + ".", bet};
 }
@@ -124,7 +124,7 @@ Settled settle(Board& b, End how, const Dice& dice) {
         s = {o.owed, winner + " wins", o.owed ? "Your bet pays +" + dollars(o.owed) : "Your " + dollars(o.bet) + " is gone"};
     }
     if (o.kind == Kind::Theirs) draw(b, dice);
-    b.made += s.pay - back;
+    b.made = (int)std::clamp((long long)b.made + s.pay - back, -2000000000ll, 2000000000ll);
     return s;
 }
 
@@ -189,7 +189,7 @@ bool unpack(const std::string& text, Board& out) {
     int version = 0;
     if (!(s >> version >> b.next >> b.night >> b.beaten >> b.fought >> b.betted >> b.won >> b.lost >> b.made >> b.card.a >> b.card.b >> b.card.first >> b.refund) || version != 1) return false;
     if (!known(b.card.a) || !known(b.card.b) || b.card.a == b.card.b || !(b.card.first >= 0.2f && b.card.first <= 0.8f)) return false;
-    if (b.next < 1 || b.beaten < 0 || b.beaten > count() || b.fought < 0 || b.betted < 0 || b.refund < 0 || b.refund > 5000) return false;
+    if (b.next < 1 || b.beaten < 0 || b.beaten > count() || b.fought < 0 || b.betted < 0 || b.refund < 0 || b.refund > 2000000000) return false;
     out = b;
     return true;
 }

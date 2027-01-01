@@ -50,6 +50,7 @@ struct Held {
 };
 std::vector<Object*> list(Object* l);
 std::vector<Object*> array(Object* a);
+std::vector<Object*> under(Object* root, Class* type);
 Object* create(Class* c);
 Object* newArray(Class* element, size_t count);
 Class* nested(Class* outer, const char* name);

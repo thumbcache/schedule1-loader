@@ -46,6 +46,7 @@ extern const Module fightsModule;
 extern const Module clubModule;
 extern const Module backroomModule;
 extern const Module rouletteModule;
+extern const Module casinoLimitsModule;
 extern const Module probeModule;
 extern const Module guestsModule;
 extern const Module rosterModule;
@@ -53,7 +54,7 @@ extern const Module updateModule;
 
 namespace modules {
 const std::vector<const Module*>& all() {
-    static const std::vector<const Module*> list = {&cameraModule, &movesModule, &menusModule, &partyModule, &rosterModule, &worldsModule, &gunplayModule, &tollModule, &inventoryModule, &weaponsModule, &attachModule, &marketModule, &carsModule, &carPeopleModule, &garageModule, &carSoundModule, &showroomModule, &characterModule, &drugsModule, &useModule, &drinksModule, &goodsModule, &finesModule, &tripsModule, &glassModule, &lampsModule, &gardenModule, &respawnModule, &cleanupModule, &injuriesModule, &jobsModule, &gangsModule, &outfitsModule, &npcsModule, &policeModule, &placesModule, &insidesModule, &defenceModule, &barModule, &weatherModule, &clothesModule, &robberyModule, &locksModule, &fightsModule, &clubModule, &backroomModule, &rouletteModule, &guestsModule, &probeModule, &updateModule};
+    static const std::vector<const Module*> list = {&cameraModule, &movesModule, &menusModule, &partyModule, &rosterModule, &worldsModule, &gunplayModule, &tollModule, &inventoryModule, &weaponsModule, &attachModule, &marketModule, &carsModule, &carPeopleModule, &garageModule, &carSoundModule, &showroomModule, &characterModule, &drugsModule, &useModule, &drinksModule, &goodsModule, &finesModule, &tripsModule, &glassModule, &lampsModule, &gardenModule, &respawnModule, &cleanupModule, &injuriesModule, &jobsModule, &gangsModule, &outfitsModule, &npcsModule, &policeModule, &placesModule, &insidesModule, &defenceModule, &barModule, &weatherModule, &clothesModule, &robberyModule, &locksModule, &fightsModule, &clubModule, &backroomModule, &rouletteModule, &guestsModule, &casinoLimitsModule, &probeModule, &updateModule};
     return list;
 }
 bool covers() {

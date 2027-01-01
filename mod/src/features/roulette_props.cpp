@@ -27,6 +27,7 @@ struct Props {
 }
 static const std::vector<std::string> bright{"neon-4A5A1E", "neon-C48A2C", "neon-FFF6DC"};
 static Kind3* shapes = new Kind3[Shapes]{{"chip0", "chip0", {"roulette_chips"}, {}, {}}, {"chip1", "chip1", {"roulette_chips"}, {}, {}}, {"chip2", "chip2", {"roulette_chips"}, {}, {}}, {"chip3", "chip3", {"roulette_chips"}, {}, {}}, {"chip4", "chip4", {"roulette_chips"}, {}, {}}, {"chip5", "chip5", {"roulette_chips"}, {}, {}},
+    {"chip6", "chip6", {"roulette_chips_big"}, {}, {}}, {"chip7", "chip7", {"roulette_chips_big"}, {}, {}}, {"chip8", "chip8", {"roulette_chips_big"}, {}, {}}, {"chip9", "chip9", {"roulette_chips_big"}, {}, {}}, {"chip10", "chip10", {"roulette_chips_big"}, {}, {}}, {"chip11", "chip11", {"roulette_chips_big"}, {}, {}}, {"chip12", "chip12", {"roulette_chips_big"}, {}, {}}, {"chip13", "chip13", {"roulette_chips_big"}, {}, {}},
     {"guest0", "chip0", {"paint-d98aa6"}, {}, {}}, {"guest1", "chip0", {"paint-d9b93a"}, {}, {}}, {"guest2", "chip0", {"paint-3fa7a0"}, {}, {}}, {"guest3", "chip0", {"paint-e4dfd0"}, {}, {}}, {"guest4", "chip0", {"paint-7a5233"}, {}, {}}, {"guest5", "chip0", {"paint-9dbb4a"}, {}, {}},
     {"glow_cell", "glow_cell", bright, {}, {}}, {"glow_zero", "glow_zero", bright, {}, {}}, {"glow_dozen", "glow_dozen", bright, {}, {}}, {"glow_even", "glow_even", bright, {}, {}}, {"glow_spot", "glow_spot", bright, {}, {}}, {"marker", "marker", {"brass", "paint-f2ece0"}, {}, {}}};
 static Props* props = new Props[2];

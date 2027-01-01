@@ -274,6 +274,13 @@ std::vector<Object*> array(Object* a) {
     return {data, data + n};
 }
 
+std::vector<Object*> under(Object* root, Class* type) {
+    if (!alive(root) || !type) return {};
+    Object* object = !strcmp(il2cpp_class_get_name(classOf(root)), "GameObject") ? root : call(root, "get_gameObject");
+    bool yes = true, no = false;
+    return array(call(object, "GetComponentsInternal", {typeOf(type), &yes, &yes, &yes, &no, nullptr}));
+}
+
 std::vector<Object*> list(Object* l) {
     if (!l) return {};
     auto out = array(get<Object*>(l, "_items", nullptr));

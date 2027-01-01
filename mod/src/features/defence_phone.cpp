@@ -70,9 +70,7 @@ static void dressMark() {
     Object* icon = il::alive(ui) ? il::call(poi, "get_IconContainer") : nullptr;
     if (!il::alive(ui)) return;
     dressed = true;
-    bool all = true;
-    Object* found = il::call(il::alive(icon) ? icon : ui, "GetComponentsInChildren", {il::typeOf(il::cls("UnityEngine.UI", "Image")), &all}, "Type,Boolean");
-    auto images = il::array(found);
+    auto images = il::under(il::alive(icon) ? icon : ui, il::cls("UnityEngine.UI", "Image"));
     float red[4] = {0.867f, 0.286f, 0.286f, 1};
     if (!images.empty() && il::alive(images[0])) il::call(images[0], "set_color", {red});
     logf("defence: map mark has %d pictures", (int)images.size());

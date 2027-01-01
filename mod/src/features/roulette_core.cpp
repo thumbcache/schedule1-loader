@@ -120,7 +120,7 @@ static std::string dollars(int v) {
     for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert((size_t)i, ",");
     return "$" + s;
 }
-static Answer tooMuch(const Limits& l) { return {false, 0, "The most on this table is " + dollars(l.most) + " a spin."}; }
+static Answer tooMuch(const Limits& l) { return {false, 0, "The counter stops at " + dollars(l.most) + " a spin."}; }
 
 Answer put(Table& t, const Limits& l, int spot, int amount) {
     if (t.round.on || spot < 0 || spot >= (int)spots().size()) return {};
@@ -208,7 +208,7 @@ Answer spin(Table& t, const Limits& l, float cash, uint64_t seed) {
 int settle(Table& t) {
     if (!t.round.on) return 0;
     int pay = payOf(t.round.bets, t.round.number);
-    t.total = std::clamp(t.total + pay - sum(t.round.bets), -1000000000, 1000000000);
+    t.total = (int)std::clamp((long long)t.total + pay - sum(t.round.bets), -2000000000ll, 2000000000ll);
     t.history.insert(t.history.begin(), t.round.number);
     if (t.history.size() > 14) t.history.resize(14);
     t.round = {};
@@ -222,7 +222,7 @@ int takeOwed(Table& t) {
 
 std::string pack(const Table& t) {
     Table c = t;
-    c.owed += settle(c);
+    c.owed = (int)std::min(2000000000ll, (long long)settle(c) + c.owed);
     std::ostringstream s;
     s << "1 " << c.total << ' ' << c.owed << ' ' << c.history.size();
     for (int n : c.history) s << ' ' << n;
@@ -233,7 +233,7 @@ bool unpack(const std::string& text, Table& out) {
     Table t;
     int version = 0;
     size_t count = 0;
-    if (!(s >> version >> t.total >> t.owed >> count) || version != 1 || t.owed < 0 || t.owed > 400000 || count > 14) return false;
+    if (!(s >> version >> t.total >> t.owed >> count) || version != 1 || t.owed < 0 || t.owed > 2000000000 || count > 14) return false;
     for (int n; count && s >> n; count--) {
         if (n < 0 || n >= pockets) return false;
         t.history.push_back(n);

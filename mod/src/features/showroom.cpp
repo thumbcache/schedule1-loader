@@ -53,7 +53,7 @@ static void label(Object* sign, const char* field, const std::string& text) {
 
 static void signFor(Car& c, const cars::Design& design, const Stand& s, Vec3 at) {
     Object* model = nullptr;
-    for (Object* one : frame::findAll(il::cls("ScheduleOne.Vehicles", "VehicleSaleSign")))
+    for (Object* one : frame::findAll(il::cls("ScheduleOne.Tools", "VehicleSaleSign")))
         if (il::alive(one)) { model = one; break; }
     const cars::seats::Cabin* cabin = cars::seats::cabinOf(design.id);
     Object* copy = model && cabin ? il::callStatic(unity("Object"), "Instantiate", {il::call(model, "get_gameObject")}, "Object") : nullptr;
@@ -63,7 +63,8 @@ static void signFor(Car& c, const cars::Design& design, const Stand& s, Vec3 at)
     Vec3 to{at.x + std::sin(yaw) * ahead, at.y + cabin->rim.at.y + 0.24f, at.z + std::cos(yaw) * ahead};
     Quat q = turned(s.yaw + 180);
     il::call(places::transformOf(copy), "SetPositionAndRotation", {&to, &q});
-    Object* sign = il::call(copy, "GetComponentInChildren", {il::typeOf(il::cls("ScheduleOne.Vehicles", "VehicleSaleSign"))}, "Type");
+    bool all = true;
+    Object* sign = il::call(copy, "GetComponentInChildren", {il::typeOf(il::cls("ScheduleOne.Tools", "VehicleSaleSign")), &all}, "Type,Boolean");
     if (il::alive(sign)) label(sign, "NameLabel", design.name), label(sign, "PriceLabel", priced(design.price));
 }
 

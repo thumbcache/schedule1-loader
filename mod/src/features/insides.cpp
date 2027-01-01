@@ -1,4 +1,5 @@
 #include "club_door.hpp"
+#include "frame.hpp"
 #include "glass_break.hpp"
 #include "insides_core.hpp"
 #include "models.hpp"
@@ -48,8 +49,7 @@ static void load() {
 }
 
 static std::vector<Object*> under(Object* root, const char* type) {
-    bool all = true;
-    return il::array(il::call(root, "GetComponentsInChildren", {il::typeOf(unity(type)), &all}, "Type,Boolean"));
+    return il::under(root, unity(type));
 }
 
 static Vec3 middleOf(Object* part) {
@@ -86,10 +86,9 @@ static bool beside(const Inside& r, Vec3 at) {
     return in(p.x, r.span.at.x, r.span.size.x) && in(p.y, r.span.at.y, r.span.size.y) && in(p.z, r.span.at.z, r.span.size.z);
 }
 
-static void findKnocks(const Inside& r, Live& l, Object* root) {
-    bool all = true;
+static void findKnocks(const Inside& r, Live& l) {
     places::Spot door = places::toWorld(r.place, r.door);
-    for (Object* d : il::array(il::call(root, "GetComponentsInChildren", {il::typeOf(il::cls("ScheduleOne.Doors", "StaticDoor")), &all}, "Type,Boolean"))) {
+    for (Object* d : frame::findAll(il::cls("ScheduleOne.Doors", "StaticDoor"))) {
         Object* use = il::alive(d) ? il::get<Object*>(d, "IntObj", nullptr) : nullptr;
         if (!il::alive(use)) continue;
         Vec3 at = places::vec(places::transformOf(use), "get_position");
@@ -110,7 +109,7 @@ static void edit(const Inside& r, Live& l) {
     l.edited = true;
     Object *root = il::callStatic(unity("GameObject"), "Find", {il::str(r.root)}), *glass = panes::look(panes::Clear);
     if (!il::alive(root) || !glass) return logf("insides: %s, the building was not found", r.place.id.c_str());
-    findKnocks(r, l, root);
+    findKnocks(r, l);
     int windows = 0, hidden = 0, opened = 0;
     bool off = false;
     for (Object* part : under(root, "MeshRenderer")) {

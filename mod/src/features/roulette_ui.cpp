@@ -5,16 +5,17 @@
 
 namespace roulette {
 using namespace ui;
-static constexpr float turn = 6.2831853f, stripWide = 946, stripHigh = 48, stripGap = 10, boxWide = 250, boxHigh = 118, side = 15;
+static constexpr float turn = 6.2831853f, stripWide = 1350, stripHigh = 48, stripGap = 10, boxWide = 250, boxHigh = 118, side = 15;
 static constexpr unsigned redTone = 0xA32222, blackTone = 0x29292D, greenTone = 0x1E7A3C;
 static int picked;
 
 static unsigned colourOf(int n) { return !n ? greenTone : red(n) ? redTone : blackTone; }
 static ImVec2 screen() { return ImGui::GetIO().DisplaySize; }
 
-static unsigned chipTone(int amount) { return amount >= 2500 ? 0x2E7D4F : amount >= 1000 ? 0xC77A1E : amount >= 500 ? 0x5B3A8C : amount >= 100 ? 0x26262B : amount >= 50 ? 0xA8322E : 0x2F5E9E; }
+static unsigned chipTone(int amount) { return amount >= 10000000 ? 0x8C6B12 : amount >= 1000000 ? 0x9E2A5B : amount >= 500000 ? 0x3C4A57 : amount >= 100000 ? 0xB08A1E : amount >= 50000 ? 0x1F7F86 : amount >= 10000 ? 0x6B3F22 : amount >= 5000 ? 0x4B6B1E : amount >= 2500 ? 0x2E7D4F : amount >= 1000 ? 0xC77A1E : amount >= 500 ? 0x5B3A8C : amount >= 100 ? 0x26262B : amount >= 50 ? 0xA8322E : 0x2F5E9E; }
 static std::string brief(int amount) {
     if (amount < 1000) return std::to_string(amount);
+    if (amount >= 1000000) return std::to_string(amount / 1000000) + "M";
     int rest = amount % 1000 / 100;
     return std::to_string(amount / 1000) + (rest ? "." + std::to_string(rest) : "") + "k";
 }
@@ -58,7 +59,7 @@ struct Keys { int digit = 0; bool space = false; };
 static Keys typed() {
     Keys k;
     for (ImWchar c : ImGui::GetIO().InputQueueCharacters) {
-        if (c >= '1' && c <= '4') k.digit = c - '0';
+        if (c >= '0' && c <= '9') k.digit = c == '0' ? 10 : c - '0';
         k.space |= c == ' ';
     }
     return k;
@@ -74,11 +75,11 @@ static bool strip(const View& v, float shown, bool ready) {
     Keys keys = ready ? typed() : Keys{};
     float wheelTurn = ready ? ImGui::GetIO().MouseWheel : 0;
     if (keys.digit) picked = keys.digit - 1;
-    if (wheelTurn != 0) picked = std::clamp(picked + (wheelTurn > 0 ? 1 : -1), 0, 3);
-    for (int i = 0; i < 4; i++) {
-        float x = 12 + 72 * (float)i;
-        ImVec2 mid = inside(x + 47, stripHigh / 2);
-        keyCap(d, inside(x, stripHigh / 2), std::to_string(i + 1).c_str());
+    if (wheelTurn != 0) picked = std::clamp(picked + (wheelTurn > 0 ? 1 : -1), 0, chipKinds - 1);
+    for (int i = 0; i < chipKinds; i++) {
+        float x = 12 + 70 * (float)i;
+        ImVec2 mid = inside(x + 46, stripHigh / 2);
+        keyCap(d, inside(x, stripHigh / 2), std::to_string((i + 1) % 10).c_str());
         ImGui::SetCursorScreenPos({mid.x - 19 * G, mid.y - 19 * G});
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##chip", {38 * G, 38 * G}) && ready) picked = i;
@@ -88,7 +89,7 @@ static bool strip(const View& v, float shown, bool ready) {
     }
     bool bets = ready && v.moment.stage == Stage::Betting && !v.table.round.on;
     int stake = sum(v.table.slip);
-    float x = 312;
+    float x = 716;
     auto key = [&](ImGuiKey k) { return ready && ImGui::IsKeyPressed(k, false); };
     if (button("C", "Clear", x, 74, bets && stake) || (bets && key(ImGuiKey_C))) act({"clear"});
     if (button("R", "Repeat", x, 74, bets && !v.table.last.empty()) || (bets && key(ImGuiKey_R))) act({"repeat"});
@@ -108,7 +109,7 @@ static std::string pointed(const View& v, unsigned& color) {
     if (v.moment.stage != Stage::Betting && !v.outcome.staked) return "Wait for the next round";
     if (v.moment.stage != Stage::Betting && v.outcome.known) return v.outcome.paid ? color = 0x54E717, "You get " + money((float)v.outcome.paid) : "Nothing this time";
     if (v.hover >= 0) return nameOf(v.hover) + ", pays " + std::to_string(payout(spots()[(size_t)v.hover].kind)) + " to 1";
-    return color = 0xBCBCBC, money((float)l.least) + " to " + money((float)l.most) + " a spin";
+    return color = 0xBCBCBC, "From " + money((float)l.least) + " a spin, no table limit";
 }
 
 static bool corner(const View& v, float shown) {

@@ -13,7 +13,7 @@ void newNight(Table& t, int night) {
 }
 bool invited(const Table& t, int rank) { return rank >= rankEnough || t.won >= wonEnough; }
 void wonOutside(Table& t, float profit) {
-    if (profit > 0 && profit < 1e6f) t.won = std::min(1000000, t.won + (int)profit);
+    if (profit > 0 && profit < 2e9f) t.won = (int)std::min(1000000ll, t.won + (long long)profit);
 }
 
 static int cardAt(unsigned seed, int index) {
@@ -48,8 +48,8 @@ Result resultOf(const Hand& h) {
 int payOf(const Hand& h) {
     Result r = resultOf(h);
     if (r == Result::Push) return h.staked;
-    if (r == Result::Win) return h.staked + h.staked * 95 / 100;
-    return r == Result::Natural ? h.staked + h.staked * 3 / 2 * 95 / 100 : 0;
+    if (r == Result::Win) return h.staked + (int)((long long)h.staked * 95 / 100);
+    return r == Result::Natural ? h.staked + (int)((long long)h.staked * 3 / 2 * 95 / 100) : 0;
 }
 
 const char* wordFor(Result r) {
@@ -66,8 +66,6 @@ static void finish(Hand& h) {
 Answer deal(Table& t, int bet, float cash, unsigned seed) {
     if (t.hand.phase != Phase::None) return {};
     if (std::find(std::begin(bets), std::end(bets), bet) == std::end(bets)) return {false, 0, "Not a bet for this table."};
-    if (t.hands >= handsPerNight) return {false, 0, "That was the last hand tonight."};
-    if (t.profit >= nightStop) return {false, 0, "The house has had enough of you tonight."};
     if (cash < (float)bet) return {false, 0, "You do not have that much cash on you."};
     Hand& h = t.hand;
     h = {};
@@ -104,7 +102,8 @@ Answer twice(Table& t, float cash) {
 int settle(Table& t) {
     if (t.hand.phase != Phase::Done) return 0;
     int pay = payOf(t.hand), gain = pay - t.hand.staked;
-    t.profit += gain, t.total += gain;
+    auto within = [](long long v) { return (int)std::clamp(v, -2000000000ll, 2000000000ll); };
+    t.profit = within((long long)t.profit + gain), t.total = within((long long)t.total + gain);
     t.hand = {};
     return pay;
 }
@@ -117,7 +116,7 @@ int takeOwed(Table& t) {
 std::string pack(const Table& t) {
     Table c = t;
     stand(c);
-    c.owed += settle(c);
+    c.owed = (int)std::min(2000000000ll, (long long)settle(c) + c.owed);
     std::ostringstream s;
     s << "1 " << c.night << ' ' << c.hands << ' ' << c.profit << ' ' << c.total << ' ' << c.won << ' ' << c.owed;
     return s.str();
@@ -127,7 +126,7 @@ bool unpack(const std::string& text, Table& out) {
     Table t;
     int version = 0;
     if (!(s >> version >> t.night >> t.hands >> t.profit >> t.total >> t.won >> t.owed) || version != 1) return false;
-    if (t.hands < 0 || t.hands > handsPerNight || t.won < 0 || t.owed < 0 || t.owed > 40000) return false;
+    if (t.hands < 0 || t.won < 0 || t.owed < 0 || t.owed > 2000000000) return false;
     out = t;
     return true;
 }

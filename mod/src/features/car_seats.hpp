@@ -33,7 +33,11 @@ struct Sitting {
 extern const std::vector<Cabin> cabins;
 const Cabin* cabinOf(const std::string& id);
 const Cabin* cabinLike(const std::string& code);
+struct Motion {
+    float turned = 0, side = 0, push = 0, gear = 0, gas = 0, brake = 0, settled = 1;
+};
 Sitting sit(const Cabin& cabin, int spot, float turned = 0);
+Sitting ride(const Cabin& cabin, int spot, const Motion& motion);
 V eyeOf(const Cabin& cabin, int spot);
 int allowed(int own, int total, bool shared);
 constexpr float headTop = 0.27f, thigh = 0.075f, steering = 4.5f;

@@ -272,6 +272,15 @@ static Doing guess(Object* player, Skeleton& s, bool ask) {
     return d;
 }
 
+static bool riding(Object* owner) {
+    if (!il::alive(il::get<Object*>(owner, "<CurrentVehicle>k__BackingField", nullptr))) return false;
+    if (auto found = bodies.find(owner); found != bodies.end()) {
+        Skeleton& s = found->second;
+        s.moving = s.air = s.still = s.shown = s.speed = s.fast = s.rise = 0, s.gait.pace = Pace::Stand, s.gait.speed = 0, s.known = false;
+    }
+    return true;
+}
+
 static void others() {
     static Class* c = il::cls("ScheduleOne.PlayerScripts", "Player");
     Object* all = nullptr;
@@ -280,8 +289,7 @@ static void others() {
     if (ask) asked = 0;
     for (Object* p : il::list(all)) {
         if (!il::alive(p) || p == self.object) continue;
-        Object* car = il::get<Object*>(p, "<CurrentVehicle>k__BackingField", nullptr);
-        if (il::alive(car)) continue;
+        if (riding(p)) continue;
         if (Skeleton* s = bodyOf(p)) dressOne(p, *s, guess(p, *s, ask));
     }
 }
@@ -301,7 +309,7 @@ static void officerLunge() {
 
 static void dress() {
     if (dt <= 0 || !il::alive(self.object)) return;
-    if (Skeleton* s = bodyOf(self.object)) {
+    if (Skeleton* s = riding(self.object) ? nullptr : bodyOf(self.object)) {
         const Doing& d = doing();
         if (d.act == Act::Climb) settle(*s, std::abs(d.lean) > 0.2f);
         dressOne(self.object, *s, d);

@@ -79,7 +79,7 @@ void Rig::hold(bool on) {
     held = on;
     if (!on && il::alive(root.object)) {
         Vec3 at = placeOf(root.object);
-        il::call(agent.object, "set_nextPosition", {&at});
+        il::call(agent.object, "Warp", {&at});
     }
     place(agent.object, !on), turn(agent.object, !on);
 }

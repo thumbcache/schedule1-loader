@@ -27,7 +27,7 @@ int Side::chips() const {
 
 bool Side::put(int guest, int spot, int amount, const Limits& l, const Slip& player, const P3* from) {
     if (spot < 0 || spot >= (int)spots().size() || amount <= 0 || amount > l.most || amount % l.chips[0]) return false;
-    int all = amount, count = 1 + (amount >= l.chips[1]) + (amount >= l.chips[2]) + (amount >= l.chips[3]);
+    int all = amount, unit = l.chips[0], count = 1 + (amount >= unit * 5) + (amount >= unit * 10) + (amount >= unit * 50);
     SideBet* same = nullptr;
     for (auto& b : laid)
         if (b.guest == guest) {

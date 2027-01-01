@@ -10,6 +10,8 @@
 #include <fstream>
 #include <memory>
 
+namespace carsound { float shifting(Object* vehicle); }
+
 namespace cars::people {
 using camera::put;
 using camera::quat;
@@ -28,12 +30,15 @@ struct Rider {
     V size{1, 1, 1}, home;
     Q homeTurn;
     int seat = 0;
+    float settled = 0;
     bool npc = false, self = false, found = false, headless = false;
 };
 struct Room {
     il::Held vehicle, inside, wheel;
     const seats::Cabin* cabin = nullptr;
-    float steer = 0;
+    float steer = 0, last = 0, course = 0;
+    bool known = false;
+    seats::Motion motion;
     bool used = false, folded = false;
 };
 static std::vector<std::unique_ptr<Rider>> riders;
@@ -161,9 +166,8 @@ static void release(Rider& r) {
 
 static void soften(Rider& r) {
     il::Uncollected whole;
-    bool all = true, off = false;
-    Object* found = il::call(r.avatar.object, "GetComponentsInChildren", {il::typeOf(il::cls("UnityEngine", "Collider")), &all}, "Type,Boolean");
-    for (Object* c : il::array(found)) {
+    bool off = false;
+    for (Object* c : il::under(r.avatar.object, il::cls("UnityEngine", "Collider"))) {
         if (!il::alive(c) || !il::value(il::call(c, "get_enabled"), false)) continue;
         il::call(c, "set_enabled", {&off});
         r.solid.emplace_back().set(c);
@@ -287,8 +291,9 @@ static use::Place baseOf(Object* vehicle) {
     return base;
 }
 
-static void bend(Rider& r, const seats::Cabin& cabin, float steer) {
-    seats::Sitting s = seats::sit(cabin, r.seat, steer);
+static void bend(Rider& r, const seats::Cabin& cabin, seats::Motion motion) {
+    motion.settled = r.settled;
+    seats::Sitting s = seats::ride(cabin, r.seat, motion);
     moves::Body b = moves::build(s.figure);
     use::Place base = baseOf(r.vehicle.object);
     put(r.root.object, "set_localScale", r.size * s.size);
@@ -318,6 +323,24 @@ static void turnRoom(Room& room, float dt) {
     if (t) put(t, "set_localPosition", room.cabin->rim.at), put(t, "set_localRotation", room.cabin->rim.facing(room.steer));
 }
 
+static void feel(Room& room, float dt) {
+    if (dt <= 0.0001f) return;
+    Object* v = room.vehicle.object;
+    float speed = il::value(il::call(v, "get_Speed_Kmh"), 0.f) / 3.6f, gas = il::value(il::call(v, "get_currentThrottle"), 0.f);
+    V ahead = use::turn(quat(transformOf(v), "get_rotation"), {0, 0, 1});
+    float course = std::atan2(ahead.x, ahead.z);
+    if (!room.known) room.known = true, room.last = speed, room.course = course;
+    float pull = (speed - room.last) / dt, swing = std::remainder(course - room.course, 6.2831853f) / dt;
+    room.last = speed, room.course = course;
+    seats::Motion& m = room.motion;
+    m.turned = room.steer;
+    m.push = camera::toward(m.push, std::clamp(pull / 9, -1.f, 1.f), 5, dt);
+    m.side = camera::toward(m.side, std::clamp(swing * speed / 9, -1.f, 1.f), 5, dt);
+    bool stopping = gas * speed < -0.1f || pull < -4;
+    m.gas = camera::toward(m.gas, stopping ? 0.f : std::min(1.f, std::fabs(gas)), 12, dt), m.brake = camera::toward(m.brake, stopping ? 1.f : 0.f, 12, dt);
+    m.gear = camera::toward(m.gear, carsound::shifting(v), 16, dt);
+}
+
 static void tick(const Frame& f) {
     static DWORD looked;
     extra::install();
@@ -329,12 +352,13 @@ static void tick(const Frame& f) {
     cool(f.dt);
     Object* mine = il::get<Object*>(f.move, "<CurrentVehicle>k__BackingField", nullptr);
     for (auto& room : rooms)
-        if (il::alive(room->vehicle.object)) fold(*room, room->vehicle.object == mine && camera::mode() == camera::Mode::Seat), turnRoom(*room, f.dt);
+        if (il::alive(room->vehicle.object)) fold(*room, room->vehicle.object == mine && camera::mode() == camera::Mode::Seat), turnRoom(*room, f.dt), feel(*room, f.dt);
     for (auto& r : riders) {
         Room* room = roomOf(r->vehicle.object);
         if (!room || !room->cabin || !il::alive(r->vehicle.object) || !il::alive(r->bone[moves::Hips].object)) continue;
         unhide(*r);
-        bend(*r, *room->cabin, room->steer);
+        r->settled = std::min(1.f, r->settled + f.dt / 0.6f);
+        bend(*r, *room->cabin, room->motion);
     }
 }
 

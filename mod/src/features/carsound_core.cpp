@@ -63,10 +63,16 @@ std::vector<Shot> step(State& s, const Engine& e, const Input& in) {
     std::vector<Shot> out;
     float dt = std::clamp(in.dt, 0.f, 0.1f), speed = std::isfinite(in.speed) ? std::fabs(in.speed) : 0;
     if (!in.running) {
-        s.rpm = toward(s.rpm, 0, 6, dt), s.load = toward(s.load, 0, 10, dt), s.bangs = 0, s.gear = 0, s.boost = 0, s.was = 0;
+        s.rpm = toward(s.rpm, 0, 6, dt), s.load = toward(s.load, 0, 10, dt), s.bangs = 0, s.gear = 0, s.boost = 0, s.was = 0, s.ran = false, s.crank = 0, s.flare = 0;
         if (s.rpm < 40) s.rpm = 0;
         return out;
     }
+    if (!s.ran) {
+        s.ran = true;
+        if (speed < 4 && s.rpm < 40) s.crank = 0.62f, s.flare = 1, out.push_back({0.8f, 0.92f + 0.14f * chance(s), false, true});
+    }
+    if (s.crank > 0) return s.crank -= dt, s.rpm = 0, out;
+    s.flare = toward(s.flare, 0, 2.6f, dt);
     float foot = std::isfinite(in.throttle) ? std::clamp(std::fabs(in.throttle), 0.f, 1.f) : 0;
     float idle = e.idle * (in.map == Map::Race ? 1.18f : 1.f);
     s.cut = std::max(0.f, s.cut - dt), s.shiftRest = std::max(0.f, s.shiftRest - dt), s.rest = std::max(0.f, s.rest - dt);
@@ -87,8 +93,10 @@ std::vector<Shot> step(State& s, const Engine& e, const Input& in) {
 
     float want = std::max(at(s.gear), idle);
     if (s.gear == 0) want = std::max(want, idle + foot * (e.redline * 0.42f - idle) * std::clamp(1 - speed / (gearTop(e, 0, in.top) * 0.45f), 0.f, 1.f));
+    want = std::max(want, idle * (1 + 0.9f * s.flare));
     want = std::min(want, e.redline * 1.02f);
-    s.rpm = toward(s.rpm, want, want > s.rpm ? 9.f : 7.f, dt);
+    s.rpm = toward(s.rpm, want, s.cut > 0 ? 15.f : want > s.rpm ? 9.f : s.gear == 0 && foot < 0.1f ? 3.6f : 7.f, dt);
+    s.drift = toward(s.drift, chance(s) * 2 - 1, 7, dt), s.flutter = s.drift * (s.rpm < idle * 1.3f ? 0.03f : 0.007f);
     float pull = s.cut > 0 ? 0 : foot;
     s.load = toward(s.load, pull, 14, dt);
 
@@ -120,12 +128,20 @@ Mix mixOf(const std::vector<Loop>& loops, const State& s, const Engine& e) {
     int low = first;
     while (low < last && loops[low + 1].rpm <= s.rpm) low++;
     int high = std::min(low + 1, last);
+    float heard = s.rpm * (1 + s.flutter);
     float part = low == high ? 0 : std::clamp(std::log(s.rpm / loops[low].rpm) / std::log(loops[high].rpm / loops[low].rpm), 0.f, 1.f);
-    float revs = std::clamp(s.rpm / e.redline, 0.f, 1.f), loud = e.loud * (0.3f + 0.28f * revs + 0.42f * s.load * (0.45f + 0.55f * revs)) * std::min(1.f, s.rpm / e.idle);
+    float revs = std::clamp(s.rpm / e.redline, 0.f, 1.f), loud = e.loud * (0.3f + 0.3f * revs + 0.4f * s.load * (0.45f + 0.55f * revs)) * std::min(1.f, s.rpm / e.idle);
     part = std::clamp((part - 0.2f) / 0.6f, 0.f, 1.f);
-    m.low = low, m.lowLoud = loud * std::max(0.f, std::cos(part * 1.5708f)), m.lowPitch = std::clamp(s.rpm / loops[low].rpm, 0.3f, 3.f);
-    if (high != low && part > 0) m.high = high, m.highLoud = loud * std::sin(part * 1.5708f), m.highPitch = std::clamp(s.rpm / loops[high].rpm, 0.3f, 3.f);
+    m.low = low, m.lowLoud = loud * std::max(0.f, std::cos(part * 1.5708f)), m.lowPitch = std::clamp(heard / loops[low].rpm, 0.3f, 3.f);
+    if (high != low && part > 0) m.high = high, m.highLoud = loud * std::sin(part * 1.5708f), m.highPitch = std::clamp(heard / loops[high].rpm, 0.3f, 3.f);
+    m.pull = s.rpm < e.idle * 1.25f ? 1 : std::clamp(0.08f + 1.1f * s.load, 0.f, 1.f);
     return m;
+}
+
+float windOf(float speed) {
+    speed = std::isfinite(speed) ? std::fabs(speed) : 0;
+    float fast = std::clamp((speed - 40) / 180, 0.f, 1.f);
+    return 0.55f * std::pow(fast, 1.5f);
 }
 
 Tyres tyresOf(float speed, float slide, int sliding, float rain) {

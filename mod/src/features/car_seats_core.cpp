@@ -69,6 +69,40 @@ Sitting sit(const Cabin& c, int index, float turned) {
     return posed(c, 0, turned, lean);
 }
 
+static float bounded(float v, float low, float high) { return std::isfinite(v) ? std::clamp(v, low, high) : 0.f; }
+
+Sitting ride(const Cabin& c, int index, const Motion& m) {
+    Sitting out = sit(c, index, bounded(m.turned, -720, 720));
+    moves::Figure& f = out.figure;
+    bool driver = index == 0;
+    float side = bounded(m.side, -1, 1), push = bounded(m.push, -1, 1), gear = bounded(m.gear, 0, 1), gas = bounded(m.gas, 0, 1), brake = bounded(m.brake, 0, 1);
+    float loose = driver ? 0.6f : index > 1 ? 0.35f : 1.f, rest = 1 - bounded(m.settled, 0, 1);
+    f.back = f.back + V{-push * 5 * loose, 0, side * 7 * loose};
+    f.look = f.look + V{push * 4, 0, -side * 5};
+    if (driver) {
+        const Spot& s = c.spots[0];
+        float inward = s.hip.x > 0.05f ? -1.f : 1.f, ease = gear * gear * (3 - 2 * gear);
+        int hand = inward > 0;
+        moves::Limb lever{{inward * 0.27f, 0.1f, 0.34f}, {inward * 0.5f, 0.05f, -0.1f}, moves::handOn({-inward * 0.15f, -0.45f, 0.9f}, {0, -1, -0.35f})};
+        f.hand[hand].end = use::mix(f.hand[hand].end, lever.end, ease), f.hand[hand].bend = use::mix(f.hand[hand].bend, lever.bend, ease), f.hand[hand].facing = use::mix(f.hand[hand].facing, lever.facing, ease);
+        f.foot[1].end.x -= 0.09f * brake;
+        f.foot[1].facing = footAt(6 - 10 * brake, -18 + 16 * std::max(gas, brake));
+    }
+    if (rest > 0) {
+        float away = rest * rest * (3 - 2 * rest), out_ = c.spots[index].hip.x < 0 ? -1.f : 1.f;
+        out.at = out.at + V{out_ * 0.2f * away, 0.07f * std::sin(rest * 3.14159f), 0} * c.size;
+        f.back = f.back + V{9 * away, out_ * 22 * away, -out_ * 9 * away};
+        f.look = f.look + V{8 * away, -out_ * 14 * away, 0};
+        for (int i = 0; i < 2; i++) {
+            moves::Limb lap = onLap(i, c.spots[index].lean);
+            float part = std::min(1.f, away * 1.3f);
+            f.hand[i].end = use::mix(f.hand[i].end, lap.end, part), f.hand[i].bend = use::mix(f.hand[i].bend, lap.bend, part), f.hand[i].facing = use::mix(f.hand[i].facing, lap.facing, part);
+        }
+        f.curl += (16 - f.curl) * away;
+    }
+    return out;
+}
+
 V eyeOf(const Cabin& c, int index) {
     Sitting s = sit(c, index);
     moves::Body b = moves::build(s.figure);
