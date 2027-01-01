@@ -1,6 +1,7 @@
 #include "style.hpp"
 #include "game.hpp"
 #include "servers.hpp"
+#include "party.hpp"
 #include "imgui_internal.h"
 #include <algorithm>
 #include <cfloat>
@@ -28,7 +29,8 @@ static void serverList(const std::vector<servers::Server>& known, int& selected,
         for (int i = 0; i < (int)found.size(); i++) {
             auto& f = found[i];
             bool joining = false;
-            slotRow(i + 1, f.name, "Host", f.host, 0xA0A0A0, f.players ? "Players" : "", f.players ? std::to_string(f.players) + "/" + std::to_string(f.limit) + "   " + f.rules : "", "Join", joining);
+            std::string about = f.mod.empty() ? f.rules : f.mod;
+            slotRow(i + 1, f.name, "Host", f.host, 0xA0A0A0, f.room.empty() ? "" : "Players", f.room + (about.empty() ? "" : "   " + about), f.full ? nullptr : "Join", joining);
             if (joining) servers::join(f.lobby);
         }
     }
@@ -71,7 +73,7 @@ static void serverPage(servers::Server s, int& selected, int& tab, bool opened) 
         for (int i = 0; i < 6; i++)
             if (s.limit == limits[i]) limit = i;
         if (gameDropdown("Max players", {"2", "4", "6", "8", "12", "16"}, limit)) s.limit = limits[limit], changed = true;
-        if (s.limit > 4) hintText("Above 4, every player needs this mod.");
+        if (s.limit > 4) hintText("Above 4, every player needs this mod. The room stays at 4 while somebody does not have it.");
         hintText(slots[s.slot].used ? "The save is backed up every time you start the server." : "A new world is made in this slot. Start the server to set it up.");
     } else if (tab == 1) {
         static const float speeds[] = {0.5f, 1, 2, 4};
@@ -141,6 +143,15 @@ static void serverPage(servers::Server s, int& selected, int& tab, bool opened) 
     ImGui::EndDisabled();
 }
 
+static void statusLine() {
+    std::string joining = party::status();
+    bool busy = party::view().busy, room = busy || party::view().failed;
+    write(inside(20, room ? 432 : 416), (joining.empty() ? servers::note() : joining).c_str(), 12, tone(0xA8A8A8));
+    if (!room) return;
+    ImGui::SetCursorScreenPos(inside(20, 398));
+    if (gameButton(busy ? "Cancel" : "Close", {100 * G, 22 * G}, 0x707070, 0x4D4D4D, 12, 1, semiItalic)) busy ? servers::cancelJoin() : servers::dismissJoin();
+}
+
 void serversScreen(float t) {
     static int selected = -1, tab;
     auto known = servers::list();
@@ -163,7 +174,7 @@ void serversScreen(float t) {
         if (selected < 0) serverList(known, selected, tab);
         else serverPage(known[selected], selected, tab, before != selected);
         before = now;
-        write(inside(20, 416), servers::note().c_str(), 12, tone(0xA8A8A8));
+        statusLine();
     }
     endGamePanel();
 }

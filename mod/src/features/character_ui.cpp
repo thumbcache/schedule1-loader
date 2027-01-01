@@ -35,7 +35,7 @@ static bool chip(const char* label, bool on, float width, unsigned chosen = 0x27
     ImVec2 p = ImGui::GetCursorScreenPos(), size{width, 30 * G};
     bool clicked = ImGui::InvisibleButton("##c", size);
     ImDrawList* d = ImGui::GetWindowDrawList();
-    d->AddRectFilled(p, {p.x + size.x, p.y + size.y}, ui::tone(on ? chosen : ImGui::IsItemHovered() ? 0x4D4D4D : 0x373737), 4 * G);
+    d->AddRectFilled(p, {p.x + size.x, p.y + size.y}, ui::tone(on ? (chosen == 0x278218 ? 0x2DA23A : chosen) : ImGui::IsItemHovered() ? 0x5A5A5A : 0x484848), 6.4f * G);
     d->PushClipRect(p, {p.x + size.x, p.y + size.y}, true);
     ui::write({p.x + std::max(6 * G, (size.x - ui::measure(label, 12).x) / 2), p.y + size.y / 2}, label, 12, ui::tone(0xFFFFFF));
     d->PopClipRect();
@@ -69,7 +69,7 @@ static void swatches(const char* id, const std::vector<Tint>& all, int columns, 
         ImDrawList* d = ImGui::GetWindowDrawList();
         d->AddRectFilled(p, e, paint(all[i]), 4 * G);
         if (alike(all[i], value)) d->AddRect(p, e, ui::tone(0xFFFFFF), 4 * G, 0, 2 * G);
-        else if (ImGui::IsItemHovered()) d->AddRect(p, e, ui::tone(0xFFFFFF, 0.5f), 4 * G, 0, G);
+        else d->AddRect(p, e, ui::tone(0xFFFFFF, ImGui::IsItemHovered() ? 0.5f : 0.15f), 4 * G, 0, G);
         ImGui::PopID();
     }
     ImGui::PopID();
@@ -293,10 +293,10 @@ static void footer(Shown& s, Answer& out, float h) {
 static void viewBar(Shown& s) {
     static const char* names[] = {"Whole body", "Face"};
     for (int i = 0; i < 2; i++) {
-        ImGui::SetCursorScreenPos(ui::inside(490 + i * 128.f, 14));
+        ImGui::SetCursorScreenPos(ui::inside(490 + i * 128.f, 3));
         if (chip(names[i], (s.view.zoom > 0.5f) == (i == 1), 122 * G, 0x707070)) s.view.zoom = (float)i;
     }
-    ImGui::SetCursorScreenPos(ui::inside(362, 14));
+    ImGui::SetCursorScreenPos(ui::inside(362, 3));
     if (chip(s.view.clothes ? "Clothes on" : "Clothes off", false, 122 * G)) s.view.clothes = !s.view.clothes;
 }
 
@@ -331,16 +331,16 @@ Answer drawEditor(Shown& s) {
     ImGui::SetNextWindowPos(at);
     ImGui::SetNextWindowSize(size);
     ImGui::Begin("character", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + size.x, at.y + size.y}, ui::tone(0, 0.784f));
-    ui::write({at.x + 30 * G, at.y + 30 * G}, "Character", 18, ui::tone(0xFFFFFF));
+    ui::shopFrame(at, size, "Character", ui::Look::Blue);
     viewBar(s);
     ui::gameTabs(tabs, 7, tab);
     ui::gameContent(tabs[tab], w - 40, h - 80 - 88);
     page(s, tab, out);
     ui::endGameContent();
     const char* line = s.note.empty() ? "Drag the character to turn it. Scroll to zoom." : s.note.c_str();
-    ui::write(ui::inside(30, h - 70), line, 12, ui::tone(s.note.empty() ? 0xA8A8A8 : 0xFFFFFF));
+    ui::write(ui::inside(30, h - 70), line, 12, ui::tone(s.note.empty() ? 0xBCBCBC : 0xFFFFFF));
     footer(s, out, h);
+    ui::leaveShop();
     ImGui::End();
     ImGui::PopFont();
     ImGui::PopStyleVar(4);

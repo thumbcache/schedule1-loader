@@ -10,7 +10,7 @@
 
 namespace panes {
 enum Flag { Open = 1, Double = 2, Breakable = 4 };
-enum State { Whole, Cracked, Broken };
+enum State { Whole, Cracked, Broken, Boarded };
 
 struct Pane {
     uint8_t flags = 0, owner = 0;
@@ -88,11 +88,15 @@ struct Site {
     cut::P hit;
     float strain = 0;
     int since = 0;
+    uint8_t kind = 0, cover = 0;
+    int8_t shop = -1;
+    bool door = false, shut = false;
     DWORD guessed = 0, foreign = 0, asked = 0, bumped = 0;
 };
 bool meets(const Flat& flat, const Pose& pose, bool both, Vec3 start, Vec3 way, float range, float& farness, cut::P& at);
 bool strain(Site& site, cut::P at, float strength, bool shot = false);
 float toughness(const Site& site);
+Quat facing(Vec3 u, Vec3 v, Vec3 n);
 bool sameHoles(const std::vector<Hole>& a, const std::vector<Hole>& b);
 float bulletStrength(float damage);
 float swingStrength(float damage, bool blunt);
@@ -122,6 +126,7 @@ struct Body {
     ~Body();
 };
 
+struct Sheet;
 Class* engineClass(const char* name);
 Object* transformOf(Object* component);
 Object* component(Object* transform, const char* type);
@@ -137,6 +142,21 @@ void mend(Body& b);
 void forget();
 std::vector<std::unique_ptr<Body>>& bodies();
 uint32_t seedOf(const Body& b, int site);
+Object* hang(Object* parent, const Sheet& sheet, const std::vector<Object*>& materials);
+
+inline bool boarded(const Site& site) { return site.state == Boarded; }
+inline bool holeOpen(const Site& site) { return site.state == Broken; }
+bool boarded(int group, int pane);
+bool holeOpen(int group, int pane);
+struct Seen { int group = -1, pane = -1; State state = Whole; Vec3 middle, normal; bool moves = false; };
+bool paneNear(Vec3 at, float reach, Seen& seen);
+struct Target { bool any = false, car = false; int group = -1; Vec3 at, out; };
+Target aimed(float range);
+bool smash(Vec3 at);
+
+void worldOpened(const std::string& key, unsigned long long worldTime);
+void beforeSave(const std::string& key, unsigned long long stamp, unsigned long long worldTime);
+void afterSave(const std::string& key, unsigned long long worldTime);
 
 enum Look { Clear, Tinted, Hollow, Scratch, Edge, Frost, Dust, LookCount };
 struct Sheet {
@@ -193,8 +213,10 @@ void fly(float dt, const Pose& eye);
 void clearShards();
 int liveShards();
 
-enum class Noise { Hole, Crack, Small, Big, Fall, Crunch, Count };
+enum class Noise { Hole, Crack, Small, Big, Fall, Crunch, Knock, Splinter, Thump, Rip, Count };
 void play(Noise noise, Vec3 at, float loud, float size = 1);
+bool blocked(Vec3 a, Vec3 b);
+std::vector<Object*> around(Vec3 at, Vec3 half, Quat turn, int mask);
 void quiet();
 void warm();
 }

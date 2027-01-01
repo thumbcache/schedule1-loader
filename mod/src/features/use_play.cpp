@@ -33,7 +33,7 @@ Beat Play::step(float dt) {
     return beat;
 }
 
-bool Play::rush() { return preparing() && (rushing = true); }
+bool Play::rush() { return preparing() && !clip.steady && (rushing = true); }
 
 float Play::untilHit() const {
     float ahead = rushing ? std::max(0.f, clip.ready - clock) : 0;
@@ -91,5 +91,10 @@ substances::Dose usual(int drugType, const std::string& item) {
     default: d.kind = Kind::Weed, d.way = Way::Joint, d.strength = 0.5f;
     }
     return d;
+}
+
+Way smokeWay(const substances::Dose& d, int choice, float roll) {
+    if (d.kind != Kind::Weed || d.way != Way::Joint) return d.way;
+    return choice == SmokeBong || (choice == SmokeMixed && roll < 1 / 3.f) ? Way::Bong : Way::Joint;
 }
 }

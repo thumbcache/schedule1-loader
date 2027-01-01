@@ -8,18 +8,20 @@
 
 namespace injuries {
 struct Item { const char *id, *name, *about; float price; use::Model model; Vec3 at, turn; float scale; };
-static const Item items[TreatmentCount] = {
+static constexpr int itemCount = TreatmentCount + 1;
+static const Item items[itemCount] = {
     {"leet_bandage", "Bandage", "Stops bleeding. Wrapped around cracked ribs or bruises it helps them heal faster.", 12, use::Roll, {0.13f, -0.115f, 0.17f}, {20, 30, 12}, 0.8f},
     {"leet_splint", "Splint", "Holds a broken arm or leg still. The bone heals three times as fast.", 45, use::Slats, {0.13f, -0.12f, 0.19f}, {62, 24, 8}, 0.5f},
     {"leet_painkillers", "Painkillers", "Dulls the pain for about six hours. The injury stays.", 25, use::PillBottle, {0.125f, -0.125f, 0.16f}, {0, 25, 0}, 0.8f},
     {"leet_first_aid_kit", "First Aid Kit", "Treats every injury at once and gives back some health.", 140, use::KitBox, {0.14f, -0.15f, 0.22f}, {0, 30, 0}, 0.5f},
+    {"leet_naloxone", "Naloxone", "Small injector. Ends an overdose of downers at once. Against drink or uppers it only buys a little time. For yourself, or hold E next to somebody who needs it.", 60, use::Injector, {0.125f, -0.13f, 0.17f}, {20, 25, 14}, 0.75f},
 };
 struct Made {
     il::Held definition;
     Object *equippable = nullptr, *stored = nullptr;
     bool shaped = false;
 };
-static Made made[TreatmentCount];
+static Made made[itemCount];
 
 static Class* unity(const char* name) { return il::cls("UnityEngine", name); }
 
@@ -92,7 +94,7 @@ static bool dress(const Item& i, Object* component) {
 }
 
 static void shapeNext() {
-    for (int i = 0; i < TreatmentCount; i++) {
+    for (int i = 0; i < itemCount; i++) {
         Made& m = made[i];
         if (m.shaped || !il::alive(m.definition.object)) continue;
         m.shaped = true;
@@ -105,12 +107,12 @@ static void shapeNext() {
 void registerItems() {
     if (!weapons::findDefinition("m1911mag") || !weapons::findDefinition("chateaulapeepee") || !weapons::findDefinition("cuke")) return;
     int added = 0;
-    for (int i = 0; i < TreatmentCount; i++) {
+    for (int i = 0; i < itemCount; i++) {
         if (weapons::findDefinition(items[i].id)) continue;
         if (!il::alive(made[i].definition.object) && !make(items[i], made[i]) && !made[i].definition.object) continue;
         added += weapons::registerItem(items[i].id, made[i].definition.object);
     }
-    if (added) logf("injuries: registered %d of %d items", added, (int)TreatmentCount);
+    if (added) logf("injuries: registered %d of %d items", added, itemCount);
     shapeNext();
 }
 
@@ -139,8 +141,8 @@ static void fill(Shop& s, Object* shop) {
     Object* listings = il::get<Object*>(shop, "Listings", nullptr);
     Object* hiddenBy = il::create(il::cls("ScheduleOne.Variables", "BoolVariable"));
     if (!listings || !hiddenBy) return;
-    s.listings.reserve(TreatmentCount);
-    for (int i = 0; i < TreatmentCount; i++) {
+    s.listings.reserve(itemCount);
+    for (int i = 0; i < itemCount; i++) {
         Object* def = made[i].definition.object;
         Object* listing = il::alive(def) ? weapons::makeListing(shop, listings, hiddenBy, def, items[i].name) : nullptr;
         if (listing) s.listings.emplace_back().set(listing);

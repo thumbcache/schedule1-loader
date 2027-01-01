@@ -67,7 +67,7 @@ static bool dim(const Cell& c) { return *search && !contains(c.name, search) && 
 
 static void content(ImVec2 p, const Cell& c, float side, int count, float alpha) {
     float pad = 6 * G, s = side - pad * 2;
-    if (c.lost) fit({p.x + 4 * G, p.y + side / 2}, c.name, 9, 46, tone(0xA8A8A8, alpha));
+    if (c.lost) fit({p.x + 4 * G, p.y + side / 2}, c.name, 9, 46, tone(0xBCBCBC, alpha));
     else picture({p.x + pad, p.y + pad}, s, c.icon, c.name, alpha);
     std::string n = c.cash > 0 ? money(c.cash) : count > 1 ? std::to_string(count) : "";
     if (!n.empty()) {
@@ -119,10 +119,10 @@ static void character(const View& v) {
     Status s = game::status();
     box(20, top, 180, bottom - top);
     fit(inside(32, 70), v.player.empty() ? "You" : v.player, 14, 156, tone(0xFFFFFF));
-    write(inside(32, 89), "Cash", 12, tone(0xA8A8A8));
-    write(inside(80, 89), money(s.cash).c_str(), 12, tone(0x4AFF0A));
-    write(inside(32, 104), "Bank", 12, tone(0xA8A8A8));
-    write(inside(80, 104), money(s.bank).c_str(), 12, tone(0x4CBFFF));
+    write(inside(32, 89), "Cash", 12, tone(0xBCBCBC));
+    write(inside(80, 89), money(s.cash).c_str(), 12, tone(0x54E717));
+    write(inside(32, 104), "Bank", 12, tone(0xBCBCBC));
+    write(inside(80, 104), money(s.bank).c_str(), 12, tone(0x19BEF0));
     auto& worn = v.area[Wear];
     for (int i = 0; i < 10; i++) {
         int k = clothOrder[i];
@@ -144,9 +144,9 @@ static void backpack(const View& v) {
     grid(222, 98, v, Back, 8);
     write(inside(222, 286), "Hotbar", 14, tone(0xFFFFFF));
     grid(222, 300, v, Bar, 8);
-    if (!v.ready) write(inside(222, 372), "The backpack is still loading.", 12, tone(0xA8A8A8));
+    if (!v.ready) write(inside(222, 372), "The backpack is still loading.", 12, tone(0xBCBCBC));
     else if (!v.notice.empty()) fit(inside(222, 372), v.notice, 12, 460, tone(0xFFC832));
-    write(inside(222, 396), "Right drag: half     Ctrl drag: one     Shift click: quick move     Drag out: drop", 12, tone(0xA8A8A8));
+    write(inside(222, 396), "Right drag: half     Ctrl drag: one     Shift click: quick move     Drag out: drop", 12, tone(0xBCBCBC));
 }
 
 static void container(const View& v) {
@@ -160,7 +160,7 @@ static void container(const View& v) {
         ImGui::SetCursorScreenPos(inside(790 + i * 53.f, 359));
         if (gameButton(money((float)amounts[i]).c_str(), {49 * G, 22 * G}, 0x707070, 0x4D4D4D, 12)) act({Verb::PutCash, {Box, 0}, {}, amounts[i], ""});
     }
-    write(inside(714, 396), "Shift click in the backpack to store", 12, tone(0xA8A8A8));
+    write(inside(714, 396), "Shift click in the backpack to store", 12, tone(0xBCBCBC));
 }
 
 using Lines = std::vector<std::pair<std::string, unsigned>>;
@@ -178,12 +178,12 @@ static void bubble(const std::string& title, const Lines& lines) {
 }
 
 static void tooltip(const Cell& c) {
-    Lines lines = {{c.category, 0xA8A8A8}};
+    Lines lines = {{c.category, 0xBCBCBC}};
     if (c.grade >= 0) lines.push_back({gradeNames[c.grade], grades[c.grade]});
     if (!c.detail.empty()) lines.push_back({c.detail, 0xFFFFFF});
-    if (c.cash > 0) lines.push_back({money(c.cash), 0x4AFF0A}), lines.push_back({"Click to take, right click for half", 0xA8A8A8});
+    if (c.cash > 0) lines.push_back({money(c.cash), 0x54E717}), lines.push_back({"Click to take, right click for half", 0xBCBCBC});
     else if (!c.lost) lines.push_back({"Amount " + std::to_string(c.count) + " of " + std::to_string(std::max(c.limit, c.count)), 0xFFFFFF});
-    if (c.value > 0 && !c.cash) lines.push_back({"Resale value " + shortNumber(c.value), 0x4AFF0A});
+    if (c.value > 0 && !c.cash) lines.push_back({"Resale value " + shortNumber(c.value), 0x54E717});
     bubble(c.name, lines);
 }
 
@@ -201,21 +201,25 @@ static void recipeRow(const RecipeView& r) {
     fit({p.x + 46 * G, p.y + 13 * G}, title, 12, 160, tone(0xFFFFFF, can ? 1 : 0.6f));
     float x = p.x + 46 * G, stop = p.x + w - 66 * G;
     float y = p.y + 32 * G;
-    d->PushClipRect(p, {stop, p.y + h}, true);
-    for (auto& part : r.parts) {
+    for (size_t i = 0; i < r.parts.size(); i++) {
+        auto& part = r.parts[i];
         std::string t = std::to_string(part.have) + "/" + std::to_string(part.need) + " " + part.name;
-        write({x, y}, t.c_str(), 10, tone(part.have >= part.need ? 0xA8A8A8 : 0xFF6B5E));
+        if (i && x + measure(t.c_str(), 10).x > stop - (i + 1 < r.parts.size() ? 26 * G : 0)) {
+            write({x, y}, ("+" + std::to_string(r.parts.size() - i)).c_str(), 10, tone(0xBCBCBC));
+            break;
+        }
+        t = ui::fit(t, 10, stop - x - (r.parts.size() > 1 && !i ? 26 * G : 0));
+        write({x, y}, t.c_str(), 10, tone(part.have >= part.need ? 0xBCBCBC : 0xFF6B5E));
         x += measure(t.c_str(), 10).x + 8 * G;
     }
-    d->PopClipRect();
     if (ImGui::IsMouseHoveringRect(p, {stop, p.y + h}) && ImGui::IsWindowHovered()) {
-        Lines lines = {{std::to_string((int)r.seconds) + " seconds", 0xA8A8A8}};
+        Lines lines = {{std::to_string((int)r.seconds) + " seconds", 0xBCBCBC}};
         for (auto& part : r.parts) lines.push_back({part.name + "  " + std::to_string(part.have) + "/" + std::to_string(part.need), part.have >= part.need ? 0xFFFFFFu : 0xFF6B5Eu});
         if (r.locked) lines.push_back({"Your rank is too low for this item", 0xFFC832});
         bubble(title, lines);
     }
     ImGui::SetCursorScreenPos({p.x + w - 62 * G, p.y + 11 * G});
-    if (r.locked) write({p.x + w - 58 * G, p.y + h / 2}, "Locked", 12, tone(0xA8A8A8));
+    if (r.locked) write({p.x + w - 58 * G, p.y + h / 2}, "Locked", 12, tone(0xBCBCBC));
     else if (gameButton("Craft", {56 * G, 24 * G}, can ? 0x278218 : 0x4D4D4D, can ? 0x3BB727 : 0x4D4D4D, 12, can ? 1 : 0.5f) && can)
         craftMore(r.id, ImGui::GetIO().KeyShift ? std::min(5, r.possible) : 1);
     ImGui::SetCursorScreenPos({p.x, p.y + h + 3 * G});
@@ -226,8 +230,8 @@ static void recipeRow(const RecipeView& r) {
 static void jobs(const View& v) {
     box(704, 344, 306, bottom - 344);
     if (v.queue.empty()) {
-        write(inside(714, 366), "Nothing in the queue", 12, tone(0xA8A8A8));
-        write(inside(714, 386), "Ingredients are used when an item is finished.", 10, tone(0xA8A8A8));
+        write(inside(714, 366), "Nothing in the queue", 12, tone(0xBCBCBC));
+        write(inside(714, 386), "Ingredients are used when an item is finished.", 10, tone(0xBCBCBC));
         return;
     }
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -243,7 +247,7 @@ static void jobs(const View& v) {
         ImGui::SetCursorScreenPos(p);
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##job", {33 * G, 33 * G})) dropJob(i);
-        if (ImGui::IsItemHovered()) bubble(job.name, {{"Click to cancel", 0xA8A8A8}});
+        if (ImGui::IsItemHovered()) bubble(job.name, {{"Click to cancel", 0xBCBCBC}});
         ImGui::PopID();
     }
 }
@@ -273,7 +277,7 @@ static void mixes(const View& v) {
         float w = ImGui::GetContentRegionAvail().x;
         ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + w, p.y + 38 * G}, tone(0xFFFFFF, 0.04f));
         fit({p.x + 10 * G, p.y + 12 * G}, m.result, 12, 270, tone(0xFFFFFF));
-        fit({p.x + 10 * G, p.y + 27 * G}, m.base + " + " + m.mixer, 10, 270, tone(0xA8A8A8));
+        fit({p.x + 10 * G, p.y + 27 * G}, m.base + " + " + m.mixer, 10, 270, tone(0xBCBCBC));
         ImGui::Dummy({1, 41 * G});
     }
 }
@@ -369,8 +373,8 @@ void screen(float shown) {
     auto v = view();
     G = servers::uiScale(ImGui::GetIO().DisplaySize.y);
     over = {};
-    if (gamePanel("inventory", "Inventory", width, height, shown)) {
-        ImGui::SetCursorScreenPos(inside(910, 17));
+    if (gamePanel("inventory", "Inventory", width, height, shown, Look::Blue)) {
+        ImGui::SetCursorScreenPos(inside(910, 5));
         if (gameButton("Close", {100 * G, 26 * G}, 0x707070, 0x4D4D4D, 14)) requestClose();
         character(*v);
         backpack(*v);

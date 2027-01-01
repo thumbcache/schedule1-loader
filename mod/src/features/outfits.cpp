@@ -202,6 +202,19 @@ void endTrial() {
     panel.trying = -1;
 }
 
+bool wornPieces(std::vector<Piece>& out) {
+    Wardrobe w;
+    if (!openWardrobe(w)) return false;
+    for (int i = 0; i < PartCount; i++)
+        if (inv::Slot* s = w.closet.worn[i]; s->count()) out.push_back({i, s->id(), colourOf(s->key())});
+    return true;
+}
+
+void tryPieces(const std::vector<Piece>& pieces) {
+    std::lock_guard g(lock);
+    trying = {"shop", pieces}, trialNumber++;
+}
+
 int trialRevision() { return trialNumber; }
 bool trial(std::vector<Object*>& clothes) {
     sewn.clear();

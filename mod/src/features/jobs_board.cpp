@@ -10,7 +10,7 @@ static constexpr int wrecked = 70;
 
 float flat(Point a, Point b) { return std::hypot(a.x - b.x, a.z - b.z); }
 bool within(Point a, Point b, float radius) { return flat(a, b) <= radius && std::fabs(a.y - b.y) < 5; }
-int stagesOf(Kind kind) { return kind == Kind::Delivery ? 2 : 3; }
+int stagesOf(Kind kind) { return kind == Kind::Delivery || kind == Kind::Hunt ? 2 : 3; }
 
 static int rounded(float v) { return (int)std::lround(v / 5) * 5; }
 static const std::vector<Place>& starts(Kind k) { return k == Kind::Repo ? spots : places; }
@@ -34,6 +34,7 @@ static void price(Offer& o, int rank) {
         float length = tracks[o.from].length;
         base = 110 + length * 0.2f, extra = 0.4f, o.quick = int(length / 14) + 5, o.limit = int(length / 10.5f) + 12, o.xp = 20;
     }
+    if (o.kind == Kind::Hunt) base = 170 + d * 0.2f, o.limit = 180, o.xp = 30;
     float grown = base * (1 + 0.15f * std::clamp(rank, 0, 10));
     o.pay = rounded(grown), o.bonus = rounded(grown * extra);
 }
@@ -48,13 +49,13 @@ static bool wanted(const Board& b, Kind k) {
 static void offer(Board& b, const World& w, const Dice& dice) {
     std::vector<Kind> open;
     for (int k = 0; k < kinds; k++)
-        if (wanted(b, (Kind)k) && (k != (int)Kind::Race || w.ownsCar)) open.push_back((Kind)k);
+        if (wanted(b, (Kind)k) && (k != (int)Kind::Race || w.ownsCar) && (k != (int)Kind::Hunt || w.people)) open.push_back((Kind)k);
     if (open.empty()) return;
     Offer o;
     o.kind = open[dice((int)open.size())];
     int cap = 0;
     while (cap < (int)cars.size() && cars[cap].rank <= w.rank) cap++;
-    o.car = dice(std::max(1, cap));
+    o.car = o.kind == Kind::Hunt ? dice((int)runaways.size()) : dice(std::max(1, cap));
     if (!chooseRoute(o, dice)) return;
     price(o, w.rank);
     o.id = b.next++;
@@ -64,7 +65,7 @@ static void offer(Board& b, const World& w, const Dice& dice) {
 
 int payNow(const Job& j) {
     float pay = (float)j.pay;
-    if (j.kind == Kind::Repo) pay *= 1 - j.damage / 100.f;
+    if (j.kind == Kind::Repo || j.kind == Kind::Hunt) pay *= 1 - j.damage / 100.f;
     return rounded(pay) + (j.quick && j.spent <= j.quick ? j.bonus : 0);
 }
 
@@ -140,6 +141,21 @@ static void race(Board& b, const World& w) {
     if (++j.step >= (int)marks.size()) finish(b, Why::Done, w.shares);
 }
 
+static void hunt(Board& b, const World& w, float dt) {
+    Job& j = b.job;
+    if (j.vehicle < 0 || !w.quarry.known) return;
+    if (w.quarry.dead) return j.damage = 50, finish(b, Why::Done, w.shares);
+    if (w.quarry.down) return finish(b, Why::Done, w.shares);
+    if (w.quarry.gone) return finish(b, Why::Lost);
+    if (flat(j.trail, w.quarry.at) > 15) j.trail = w.quarry.at;
+    if (j.stage == FindThem) {
+        if (reach(w, w.quarry.at, 7, false)) stage(j, CatchThem, (float)j.limit);
+        return;
+    }
+    j.grip = reach(w, w.quarry.at, 2.4f, false) ? j.grip + dt : std::max(0.f, j.grip - dt);
+    if (j.grip >= 1.2f) finish(b, Why::Done, w.shares);
+}
+
 static void work(Board& b, const World& w, float dt) {
     Job& j = b.job;
     j.left -= dt, j.spent += dt;
@@ -147,6 +163,7 @@ static void work(Board& b, const World& w, float dt) {
     if (j.kind == Kind::Delivery) delivery(b, w);
     if (j.kind == Kind::Repo) repo(b, w);
     if (j.kind == Kind::Race) race(b, w);
+    if (j.kind == Kind::Hunt) hunt(b, w, dt);
     if (b.job.id == id && b.job.left <= 0 && !(j.kind == Kind::Race && j.stage == Countdown)) finish(b, Why::Late);
 }
 
@@ -166,6 +183,7 @@ bool take(Board& b, int id, uint64_t who) {
     b.job = {};
     (Offer&)b.job = *it;
     b.job.runner = who;
+    b.job.trail = b.job.kind == Kind::Hunt ? places[b.job.from].at : Point{};
     b.job.left = b.job.kind == Kind::Repo ? (float)b.job.limit : reachStage;
     b.offers.erase(it);
     return true;
@@ -183,6 +201,7 @@ void hurt(Board& b, int amount) {
 
 Point goal(const Job& j) {
     if (j.kind == Kind::Race) return tracks[j.from].marks[j.stage == Running ? j.step : 0];
+    if (j.kind == Kind::Hunt) return j.trail;
     return j.stage == 0 ? starts(j.kind)[j.from].at : ends(j.kind)[j.to].at;
 }
 
@@ -197,6 +216,7 @@ static std::string cash(int v) { return "$" + std::to_string(v); }
 
 std::string about(const Offer& o) {
     if (o.kind == Kind::Race) return tracks[o.from].name + std::string(", under ") + clock((float)o.limit);
+    if (o.kind == Kind::Hunt) return std::string(runaways[o.car].name) + ", last seen " + places[o.from].name;
     if (o.kind == Kind::Repo) return std::string(cars[o.car].name) + " " + spots[o.from].name + ", to " + yards[o.to].name;
     std::string text = places[o.from].name + std::string(", then ") + places[o.to].name;
     text[0] = (char)toupper(text[0]);
@@ -210,13 +230,15 @@ std::string offerText(const Offer& o) {
     }
     if (o.kind == Kind::Repo)
         return std::string("A customer stopped paying for a ") + cars[o.car].name + ". It is parked " + spots[o.from].name + ". Bring it to " + yards[o.to].name + " for " + cash(o.pay) + ". Every dent comes off your pay.";
+    if (o.kind == Kind::Hunt) return std::string(runaways[o.car].name) + " " + runaways[o.car].deed + " and was last seen " + places[o.from].name + ". Run them down and hold on to them. " + cash(o.pay) + " alive, half of it otherwise.";
     return std::string(tracks[o.from].name) + " tonight. Beat " + clock((float)o.limit) + " and you get " + cash(o.pay) + ". Beat " + clock((float)o.quick) + " and I add " + cash(o.bonus) + ". Bring a car.";
 }
 
 std::string resultText(const Result& r) {
-    static const char* won[] = {"They have it. Thanks, your money is there.", "The car is back. Good work, you are paid.", "Clean run. Here is your cut."};
+    static const char* won[] = {"They have it. Thanks, your money is there.", "The car is back. Good work, you are paid.", "Clean run. Here is your cut.", "That is the one. Your money is there."};
     if (r.why == Why::Done) return won[(int)r.kind];
     if (r.why == Why::Late) return r.kind == Kind::Race ? "Too slow this time. Try me again later." : "Too late. I had to send someone else.";
+    if (r.why == Why::Lost && r.kind == Kind::Hunt) return "They slipped away for good. No money for that.";
     if (r.why == Why::Lost) return "The car is gone. There is nothing left to bring back.";
     if (r.why == Why::Wrecked) return "That car is scrap now. I cannot pay you for it.";
     if (r.why == Why::GaveUp) return "All right. I will find someone else.";
@@ -230,6 +252,7 @@ std::string entryText(const Job& j, int stage) {
         if (stage == BringCar) return std::string("Drive the ") + cars[j.car].name + " to " + yards[j.to].name + (j.damage ? " (" + std::to_string(j.damage) + "% damage)" : "");
         return j.full ? "Empty the trunk" : "Leave the car here";
     }
+    if (j.kind == Kind::Hunt) return stage == FindThem ? std::string("Find ") + runaways[j.car].name + " " + places[j.from].name : std::string("Catch ") + runaways[j.car].name;
     if (stage == ToLine) return "Drive to the starting line";
     if (stage == Countdown) return "Wait for the start" + (j.stage == Countdown ? ": " + std::to_string(std::max(1, (int)std::ceil(j.left))) : std::string());
     int last = (int)tracks[j.from].marks.size() - 1;
@@ -241,12 +264,12 @@ static void put(std::ostringstream& s, const Offer& o) { s << ' ' << o.id << ' '
 std::string pack(const Board& b, bool still) {
     std::ostringstream s;
     const Job& j = b.job;
-    s << "1 " << b.offers.size();
+    s << "2 " << b.offers.size();
     for (auto& o : b.offers) put(s, o);
     s << ' ' << b.active();
     if (b.active()) {
         put(s, j);
-        s << ' ' << j.stage << ' ' << j.step << ' ' << j.damage << ' ' << j.vehicle << ' ' << j.full << ' ' << (still ? 0 : (int)j.left) << ' ' << (still ? 0 : (int)j.spent) << ' ' << j.runner;
+        s << ' ' << j.stage << ' ' << j.step << ' ' << j.damage << ' ' << j.vehicle << ' ' << j.full << ' ' << (still ? 0 : (int)j.left) << ' ' << (still ? 0 : (int)j.spent) << ' ' << j.runner << ' ' << (int)j.trail.x << ' ' << (int)j.trail.y << ' ' << (int)j.trail.z;
     }
     s << ' ' << b.last.id << ' ' << (int)b.last.kind << ' ' << (int)b.last.why << ' ' << b.last.pay << ' ' << b.last.xp << ' ' << b.last.time;
     for (int k = 0; k < kinds; k++) s << ' ' << b.done[k] << ' ' << b.missed[k];
@@ -266,11 +289,13 @@ static bool readOffer(std::istringstream& s, Offer& o) {
 }
 
 static bool readJob(std::istringstream& s, Job& j) {
-    int full, left, spent;
+    int full, left, spent, x, y, z;
     if (!readOffer(s, j) || !number(s, j.stage, 0, stagesOf(j.kind) - 1)) return false;
     int steps = j.kind == Kind::Race ? (int)tracks[j.from].marks.size() - 1 : 0;
     if (!number(s, j.step, 0, steps) || !number(s, j.damage, 0, 100) || !number(s, j.vehicle, -1, 1 << 30) || !number(s, full, 0, 1)) return false;
     if (!number(s, left, -10, 7200) || !number(s, spent, 0, 100000) || !(s >> j.runner)) return false;
+    if (!number(s, x, -5000, 5000) || !number(s, y, -5000, 5000) || !number(s, z, -5000, 5000)) return false;
+    j.trail = {(float)x, (float)y, (float)z};
     j.full = full, j.left = (float)left, j.spent = (float)spent;
     return true;
 }
@@ -280,7 +305,7 @@ bool unpack(const std::string& text, Board& out) {
     std::istringstream s(text);
     Board b;
     int version, count, active, kind, why;
-    if (!number(s, version, 1, 1) || !number(s, count, 0, kinds)) return false;
+    if (!number(s, version, 2, 2) || !number(s, count, 0, kinds)) return false;
     b.offers.resize(count);
     for (auto& o : b.offers)
         if (!readOffer(s, o)) return false;

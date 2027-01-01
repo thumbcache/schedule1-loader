@@ -75,8 +75,7 @@ static void launch(Clump& c, const Swarm& b, const Pose& pose, const Flat& flat,
     float whirl = 0.9f + 9 * nearness;
     c.spin = {dice.range(-whirl, whirl), dice.range(-whirl, whirl) * 0.4f, dice.range(-whirl, whirl)};
     float late = std::clamp(away / std::max(room, 0.05f), 0.f, 1.4f) * std::clamp(4 / std::max(blow.force, 1.f), 0.4f, 1.3f);
-    c.wait = nearness > 0.45f ? 0 : late * dice.range(0.02f, 0.24f);
-    if (nearness < 0.3f && dice.unit() < 0.14f) c.wait += dice.range(0.3f, 1.2f);
+    c.wait = nearness > 0.45f ? 0 : std::min(late * dice.range(0.01f, 0.1f), 0.12f);
 }
 
 Swarm swarmOf(const Site& site, const Pose& pose, const Blow& blow) {

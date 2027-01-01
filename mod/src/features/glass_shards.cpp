@@ -8,10 +8,11 @@ struct Slot {
     Landing landed;
     float age = 0, rang = 0;
     int look = 0, falls = 0;
+    size_t next = 0;
     bool active = false, shown = false, misty = false;
 };
 static constexpr float life = 75, fading = 4, mist = 1.1f, farthest = 75;
-static constexpr int mostShards = 1400, mostAsks = 14;
+static constexpr int mostShards = 1400, mostAsks = 14, mostRechecks = 2;
 static Slot pool[12];
 static il::Held puff, soft;
 
@@ -161,17 +162,30 @@ static void drift(Slot& b, float room, const Pose& eye) {
     fade(b.haze.object, Dust, (1 - part) * (1 - part) * std::min(1.f, b.age * 25));
 }
 
+static bool rides(int collider) {
+    Object* c = il::callStatic(engineClass("Object"), "FindObjectFromInstanceID", {&collider});
+    return il::alive(c) && il::alive(il::call(c, "get_attachedRigidbody"));
+}
+
 static bool ray(Vec3 from, Vec3 way, float range, Vec3& point, Vec3& normal) {
-    struct { Vec3 point, normal; uint32_t face; float distance; Vec2 uv; int32_t collider; int32_t spare[4]; } hit{};
-    int mask = 1 | 1 << 24 | 1 << 15 | 1 << 18;
-    if (!il::value(il::callStatic(engineClass("Physics"), "Raycast", {&from, &way, &hit, &range, &mask}, "Vector3,Vector3,RaycastHit,Single,Int32"), false)) return false;
-    point = hit.point, normal = hit.normal;
-    return true;
+    way = unit(way);
+    for (int tries = 0; tries < 6 && range > 0.01f; tries++) {
+        struct { Vec3 point, normal; uint32_t face; float distance; Vec2 uv; int32_t collider; int32_t spare[4]; } hit{};
+        int mask = 1 | 1 << 24 | 1 << 15 | 1 << 18, solidOnly = 1;
+        if (!il::value(il::callStatic(engineClass("Physics"), "Raycast", {&from, &way, &hit, &range, &mask, &solidOnly}, "Vector3,Vector3,RaycastHit,Single,Int32,QueryTriggerInteraction"), false)) return false;
+        if (!rides(hit.collider)) {
+            point = hit.point, normal = hit.normal;
+            return true;
+        }
+        from = hit.point + way * 0.03f, range -= hit.distance + 0.03f;
+    }
+    return false;
 }
 
 static float groundUnder(Vec3 at, Vec3 speed, float otherwise) {
     Vec3 point, normal, down{0, -1, 0};
-    if (ray(at + Vec3{speed.x * 0.35f, 0.05f, speed.z * 0.35f}, down, 40, point, normal) || ray(at, down, 40, point, normal)) return point.y;
+    for (Vec3 from : {at + Vec3{speed.x * 0.35f, 0.05f, speed.z * 0.35f}, at})
+        if (ray(from, down, 40, point, normal) && normal.y > 0.6f) return point.y;
     return otherwise;
 }
 
@@ -214,10 +228,21 @@ static void askFloors(Swarm& w, int& asks) {
         if (s.asked || s.chip || s.clump >= 0) continue;
         asks--, s.asked = true;
         Vec3 point, normal;
-        if (ray(s.at + Vec3{0, 0.25f, 0}, {0, -1, 0}, 40, point, normal) && point.y < s.floor + 0.3f) {
+        if (ray(s.at + Vec3{0, 0.25f, 0}, {0, -1, 0}, 40, point, normal) && normal.y > 0.6f && point.y < s.floor + 0.3f) {
             if (std::fabs(point.y - s.floor) > 0.02f) s.still = s.down = false;
             s.floor = point.y;
         }
+    }
+}
+
+static void recheck(Slot& b) {
+    Swarm& w = b.swarm;
+    for (int left = mostRechecks; left > 0 && !w.shards.empty(); left--) {
+        Shard& s = w.shards[b.next++ % w.shards.size()];
+        Vec3 point, normal;
+        if (!s.still || !ray(s.at + Vec3{0, 0.1f, 0}, {0, -1, 0}, 40, point, normal) || point.y > s.floor - 0.05f) continue;
+        s.floor = point.y, s.asked = true, s.still = s.down = false, s.bounces = 0, s.speed = s.spin = {};
+        w.still--;
     }
 }
 
@@ -240,6 +265,7 @@ static void run(Slot& b, float dt, int& asks, const Pose& eye) {
         float left = (life - b.age) / fading;
         fade(b.plain.object, b.look, left), fade(b.edge.object, Edge, left);
     }
+    recheck(b);
     if (b.swarm.resting()) return;
     askFloors(b.swarm, asks);
     b.swarm.step(dt, b.landed);

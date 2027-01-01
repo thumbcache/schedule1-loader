@@ -1,11 +1,11 @@
 #include "use_voice.hpp"
 #include "il2cpp.hpp"
-#include "throat.hpp"
+#include "toll_sounds.hpp"
 #include "use_math.hpp"
 #include <cstring>
 
 namespace use::voice {
-static il::Held coughs[3], breath, speaker;
+static il::Held coughs[3], breath, hiccups[3], retches[2], slow, speaker;
 static bool made, usable;
 
 static Object* clipOf(const std::vector<float>& wave, const char* name) {
@@ -29,7 +29,10 @@ void warm() {
     made = usable = true;
     for (int i = 0; i < 3; i++) coughs[i].set(clipOf(throat::cough(5 + i * 3), "leet cough")), usable &= il::alive(coughs[i].object);
     breath.set(clipOf(throat::sigh(4), "leet breath"));
-    usable &= il::alive(breath.object);
+    for (int i = 0; i < 3; i++) hiccups[i].set(clipOf(throat::hiccup(3 + i * 4), "leet hiccup"));
+    for (int i = 0; i < 2; i++) retches[i].set(clipOf(throat::retch(2 + i * 5), "leet retch"));
+    slow.set(clipOf(throat::slowBreath(6), "leet slow breath"));
+    usable &= il::alive(breath.object) && il::alive(slow.object);
     logf("use: throat sounds %s", usable ? "ok" : "failed, coughing is silent");
 }
 
@@ -63,5 +66,16 @@ void cough(Object* listener) {
     play(coughs[turn % 3].object, listener, 0.8f, 0.94f + 0.04f * (turn * 5 % 4));
 }
 void sigh(Object* listener) { play(breath.object, listener, 0.6f, 1); }
+void hiccup(Object* listener) {
+    static int turn;
+    turn++;
+    play(hiccups[turn % 3].object, listener, 0.7f, 0.92f + 0.05f * (turn * 5 % 4));
+}
+void retch(Object* listener) {
+    static int turn;
+    turn++;
+    play(retches[turn % 2].object, listener, 0.75f, 0.95f + 0.04f * (turn % 3));
+}
+void slowBreath(Object* listener, float loud) { play(slow.object, listener, loud, 1); }
 void leave() { speaker.set(nullptr); }
 }

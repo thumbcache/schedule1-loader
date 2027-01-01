@@ -7,6 +7,7 @@
 #include "servers.hpp"
 #include "style.hpp"
 #include "swig.hpp"
+#include "toll.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -67,6 +68,11 @@ static void learn(const std::string& id) {
         known.push_back(id);
     }
     save();
+}
+
+std::vector<std::string> learned() {
+    std::lock_guard g(lock);
+    return known;
 }
 
 static Object* inventoryOf() { return il::singleton(il::cls("ScheduleOne.PlayerScripts", "PlayerInventory")); }
@@ -251,6 +257,10 @@ static void hold(const Frame& f) {
     Object* equippable = il::call(inventory, "get_Equippable");
     if (void* now = il::nativePtr(equippable); now != last) last = now, heldSince = GetTickCount();
     updateHeld(equippable, id, valueOf(item));
+    if (holdsDrink && !finished(id, valueOf(item))) {
+        substances::Dose next = doseOf(id, valueOf(item));
+        toll::holding(&next);
+    }
     if (click && ready && GetTickCount() - heldSince > 250) drink(item, id);
 }
 

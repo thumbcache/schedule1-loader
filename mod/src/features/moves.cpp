@@ -6,6 +6,7 @@
 #include "moves_ledge.hpp"
 #include "moves_look.hpp"
 #include "moves_options.hpp"
+#include "vault_window.hpp"
 #include <random>
 
 namespace moves {
@@ -19,16 +20,26 @@ struct State {
     il::Held move, player, inventory, body, controller, chaser;
     Slide slide;
     Vault vault;
+    int vaults = 0;
+    Pass window;
     Tackle tackle;
     Doing doing;
     V at, velocity, way, ground, vaultAt, tilt, sink;
-    float radius = 0.35f, tall = 1.85f, air = 0, dt = 0, seconds = 0, chased = 0, safe = 0, hitTime = -99;
-    bool ready = false, putAway = false, crouched = false, fine = false, sprinted = false, standUp = false;
+    float radius = 0.35f, tall = 1.85f, air = 0, dt = 0, seconds = 0, chased = 0, safe = 0, hitTime = -99, pushed = 0, seenWindow = 0, lift = 0;
+    Task task;
+    float taskAge = 99, wants = 0, apart = 0;
+    bool ready = false, putAway = false, crouched = false, fine = false, sprinted = false, standUp = false, shut = false;
 };
 static State s;
 const Doing& doing() { return s.doing; }
 bool lying() { return fall::running(); }
 bool caught() { return s.fine && s.seconds - s.hitTime < 1; }
+
+static bool working() { return s.taskAge < 0.2f; }
+void work(const Task& task) { s.task = task, s.taskAge = 0; }
+void rest() { s.taskAge = 99; }
+void climbIn() { s.wants = 0.3f; }
+void walkNotIn() { s.apart = 0.3f; }
 
 void chase(Object* officer, float seconds) {
     s.chaser.set(officer);
@@ -93,7 +104,7 @@ static bool startVault(Object* self) {
     V way = facing();
     if (!findLedge(feet(), way, s.tall, s.radius, ledge)) return false;
     s.vault.start(ledge), s.way = way, s.vaultAt = s.at;
-    s.doing = {Act::Vault, {feet(), camera::looking(way)}};
+    s.doing = {}, s.doing.act = Act::Vault, s.doing.over = ledge.over ? (int)overFor(ledge.height, use::length(flat(s.velocity)), ++s.vaults) : 0, s.doing.root = {feet(), camera::looking(way)};
     s.doing.height = s.vault.height, s.doing.reach = ledge.reach + s.radius;
     logf("moves: climbs over %.2f m, %s", ledge.height, ledge.over ? "to the other side" : "onto it");
     il::call(s.player.object, "SendAnimationTrigger", {il::str("Jump")});
@@ -106,6 +117,70 @@ static void stepVault(Object* self) {
     V step = s.vault.step({0, moved.y, use::dot(moved, s.way)}, s.dt);
     if (s.vault.on) push((s.way * step.z + V{0, step.y, 0}) * s.dt);
     V speed = s.vault.on ? V{} : s.way * 2.2f;
+    il::write(self, "movement", speed);
+}
+
+static void enable(bool on) {
+    if (s.shut == !on || !il::alive(s.controller.object)) return;
+    il::call(s.controller.object, "set_enabled", {&on});
+    s.shut = !on;
+}
+
+static void stand(V feet) {
+    s.at = feet + V{0, s.lift, 0};
+    put(s.body.object, "set_position", s.at);
+}
+
+static void endWindow(bool cut) {
+    if (!s.window.on && !s.shut) return;
+    if (!il::alive(s.move.object) || !il::alive(s.body.object)) return void(s.window.on = s.shut = false);
+    if (cut && s.window.on && !inCar()) stand(s.window.refuge());
+    s.window.on = false;
+    if (!inCar()) enable(true);
+}
+
+static float eyeHeight() {
+    Object* camera = transformOf(il::singleton(il::cls("ScheduleOne.PlayerScripts", "PlayerCamera")));
+    return camera ? std::clamp(vec(camera, "get_position").y - feet().y, 0.8f, 2.f) : 1.7f;
+}
+
+V feetNow() { return feet(); }
+bool free() {
+    return s.ready && il::alive(s.player.object) && il::alive(s.move.object) && il::alive(s.controller.object) && upright() && !inCar() && !onLadder() && !fall::running() && !s.slide.on && !s.vault.on && !s.window.on && !s.shut;
+}
+
+Gap windowAhead() {
+    Pass pass;
+    if (!opt.climb || !free() || working() || !flag(s.move.object, "_canMove")) return {};
+    if (!findWindow(feet(), facing(), s.tall, s.radius, eyeHeight(), pass)) return {};
+    V at = pass.start + pass.way * pass.reach;
+    at.y = (pass.low + pass.high) / 2;
+    return {true, at, pass.way, pass.end};
+}
+
+static bool startWindow(Object* self) {
+    bool asked = s.wants > 0 && opt.climb && flag(self, "_canMove"), forward = opt.climb && flag(self, "_canMove") && wish().y > 0.3f;
+    bool jump = asked || (forward && (pressed(ButtonJump) || (s.air > 0.05f && held(ButtonJump))));
+    s.pushed = forward && s.apart <= 0 && use::length(flat(s.velocity)) < 1.2f ? s.pushed + s.dt : 0;
+    if (!jump && s.pushed < 0.12f) return false;
+    V start = feet();
+    if (!findWindow(start, facing(), s.tall, s.radius, eyeHeight(), s.window)) return s.pushed = 0, false;
+    s.lift = s.at.y - start.y, s.pushed = s.wants = 0, s.seenWindow = s.seconds, s.way = s.window.way;
+    s.doing = {}, s.doing.act = Act::Vault, s.doing.over = ++s.vaults % 2 ? (int)Over::Hands : (int)Over::Through, s.doing.root = {start, camera::looking(s.way)};
+    s.doing.height = std::max(0.1f, s.window.top() - start.y), s.doing.reach = s.window.reach;
+    enable(false);
+    logf("moves: through a broken window, sill %.2f m, %.1f m on", s.window.low - start.y, s.window.length);
+    il::call(s.player.object, "SendAnimationTrigger", {il::str("Jump")});
+    return true;
+}
+
+static void stepWindow(Object* self) {
+    s.seenWindow = s.seconds;
+    V before = s.at;
+    stand(s.window.step(s.dt));
+    if (s.dt > 0.0001f) s.velocity = (s.at - before) * (1 / s.dt);
+    V speed = s.window.on ? V{} : s.way * 1.8f;
+    if (!s.window.on) endWindow(false);
     il::write(self, "movement", speed);
 }
 
@@ -128,19 +203,30 @@ static void stepSlide(Object* self, Method* m) {
     if (stand) crouch(false);
 }
 
+static void stepWork(Object* self, Method* m) {
+    V way = flat(s.task.stand - feet());
+    float away = use::length(way), step = std::min(away, 1.9f * s.dt);
+    still(self, m);
+    push((away > 0.004f ? way * (step / away) : V{}) + V{0, -3 * s.dt, 0});
+}
+
 static void onMove(Object* self, Method* m) {
     if (self != s.move.object || !s.ready || !il::alive(s.controller.object) || !il::alive(s.player.object)) return originalMove(self, m);
     s.dt = il::value(il::callStatic(il::cls("UnityEngine", "Time"), "get_deltaTime"), 0.f);
     measure();
-    if (inCar() || !upright()) return s.slide.end(), s.vault.on = false, originalMove(self, m);
+    if (inCar() || !upright()) return endWindow(true), s.slide.end(), s.vault.on = false, originalMove(self, m);
+    if (s.window.on) return stepWindow(self);
+    if (s.shut) enable(true);
     if (fall::running()) {
         still(self, m);
         if (fall::now().push > 0) push((fall::now().way * fall::now().push + V{0, -3, 0}) * s.dt);
         return;
     }
     if (s.vault.on) return stepVault(self);
+    if (working() && s.task.hold && !onLadder()) return stepWork(self, m);
     if (onLadder()) return s.slide.end(), originalMove(self, m);
     if (s.slide.on) return stepSlide(self, m);
+    if (startWindow(self)) return stepWindow(self);
     if (startVault(self)) return stepVault(self);
     s.slide.step({}, {0, 1, 0}, s.dt);
     bool was = crouchedNow();
@@ -187,7 +273,10 @@ static void ladderLook() {
 static void describe(float dt) {
     float time = s.doing.time + dt;
     Act before = s.doing.act;
-    if (s.vault.on) {
+    if (s.window.on) {
+        s.doing.risen = std::max(s.doing.risen, feet().y - s.window.start.y), s.doing.share = s.window.share(), s.doing.dip = s.window.dip();
+        s.doing.root.at = feet(), s.doing.reach = std::max(0.1f, s.window.reach - s.window.gone());
+    } else if (s.vault.on) {
         s.doing.risen = s.vault.risen, s.doing.share = s.vault.share(), s.doing.root.at = feet();
         s.doing.reach = std::max(0.1f, s.doing.reach - use::length(flat(s.velocity)) * dt);
     } else {
@@ -195,6 +284,10 @@ static void describe(float dt) {
         if (fall::running()) s.doing.act = Act::Fall, s.doing.down = fall::now().lying, s.doing.root = {feet() - fall::now().way * (0.72f * fall::now().lying), camera::looking(fall::now().way)};
         else if (s.slide.on) s.doing.act = Act::Slide, s.doing.root = {feet(), camera::looking(s.slide.way)};
         else if (onLadder()) ladderLook();
+        else if (working()) {
+            s.doing.act = Act::Work, s.doing.root = s.task.root, s.doing.figure = s.task.figure;
+            for (int i = 0; i < 2; i++) s.doing.tool[i] = s.task.tool[i];
+        }
     }
     s.doing.time = s.doing.act == before ? time : 0;
 }
@@ -210,8 +303,10 @@ static void tiltCamera(float dt) {
         sink = V{0, -std::max(0.f, eye.y - feet().y - 0.34f) * lie, 0};
         turn = {-6 * lie, 0, 13 * lie};
     }
-    if (s.doing.act != Act::None) sink = use::turn(s.doing.root.facing, sink);
-    float amount = fall::running() ? std::max(0.5f, opt.tilt.load()) : opt.tilt.load(), rate = fall::running() ? 22.f : 10.f;
+    if (s.window.on) turn = V{7 * std::sin(s.window.share() * 3.14f), 0, -4 * std::sin(s.window.share() * 3.14f)}, sink = {0, -s.window.dip(), 0};
+    if (s.doing.act == Act::Work) sink = s.task.lean;
+    else if (s.doing.act != Act::None) sink = use::turn(s.doing.root.facing, sink);
+    float amount = fall::running() ? std::max(0.5f, opt.tilt.load()) : opt.tilt.load(), rate = fall::running() ? 22.f : s.window.on ? 18.f : 10.f;
     s.tilt = use::mix(turn * amount, s.tilt, std::exp(-rate * dt)), s.sink = use::mix(sink, s.sink, std::exp(-rate * dt));
     if (use::length(s.tilt) < 0.02f && use::length(s.sink) < 0.001f) s.tilt = s.sink = {};
     camera::lean({s.sink.x, s.sink.y, s.sink.z}, {s.tilt.x, s.tilt.y, s.tilt.z});
@@ -259,7 +354,7 @@ static void falling(float dt) {
 static void tackling(const Frame& f, bool calm) {
     Rule rule = ruleNow(f.host);
     Object* officer = chaser(f.dt);
-    bool free = rule.on && calm && officer && !fall::running() && !s.vault.on && !onLadder() && !inCar() && s.seconds > s.safe;
+    bool free = rule.on && calm && officer && !fall::running() && !s.vault.on && !s.window.on && !working() && !onLadder() && !inCar() && s.seconds > s.safe;
     Tackle::State before = s.tackle.state;
     Tackle::State now = s.tackle.step(officer ? awayFrom(officer) : 99, s.velocity, free, rule.chance, roll(), f.dt);
     if (now == Tackle::Lunge && before != now) look::lunge(officer, Tackle::windup), logf("moves: an officer jumps for you");
@@ -274,26 +369,29 @@ static void tick(const Frame& f) {
     if (!install()) return;
     take(f);
     if (!s.ready) return;
-    s.seconds += f.dt;
+    s.seconds += f.dt, s.taskAge += f.dt;
+    s.wants = std::max(0.f, s.wants - f.dt), s.apart = std::max(0.f, s.apart - f.dt);
     s.tall = il::value(il::call(s.controller.object, "get_height"), 1.85f);
     bool fine = upright();
+    if ((s.window.on && s.seconds - s.seenWindow > 0.6f) || (!s.window.on && s.shut)) endWindow(true);
     if (!fine) s.safe = s.seconds + 12;
     if ((!fine || inCar()) && fall::running()) fall::clear(), crouch(false);
     fall::allow(fine && !inCar());
     tackling(f, fine && !menusOpen(f));
     falling(f.dt);
     describe(f.dt);
-    bool busy = fall::running() || (opt.hands && s.doing.act == Act::Climb);
+    bool busy = fall::running() || s.doing.act == Act::Work || (opt.hands && s.doing.act == Act::Climb);
     handsFree(busy);
-    camera::ownBody(fall::running() || s.vault.on || busy);
+    camera::ownBody(fall::running() || s.vault.on || s.window.on || busy);
     tiltCamera(f.dt);
-    look::share(s.doing.act);
+    look::share(s.doing.act == Act::Fall ? "fall" : s.doing.act == Act::Work ? s.task.shared : "");
     look::prepare(f);
 }
 
 static void enter(const Frame&) { s.safe = s.seconds + 12; }
 
 static void leave() {
+    endWindow(true);
     handsFree(false), camera::ownBody(false), camera::lean({}, {});
     look::leave();
     fall::clear();

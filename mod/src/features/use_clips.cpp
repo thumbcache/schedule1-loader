@@ -107,6 +107,7 @@ Look lookFor(const substances::Dose& d) {
         l.tint = d.kind == Kind::Dmt ? V{0.86f, 0.5f, 0.16f} : V{0.05f, 0.05f, 0.055f};
         break;
     case Way::Pipe: l.model = GlassPipe, l.tint = {0.68f, 0.86f, 0.93f}; break;
+    case Way::Bong: l.model = Bong, l.tint = {0.8f, 0.87f, 0.85f}; break;
     case Way::Shot: l.model = ShotGlass, l.tint = {0.78f, 0.4f, 0.08f}; break;
     default:
         l.model = names(id, "can") ? Can : d.kind == Kind::Beer ? Bottle : d.kind == Kind::Wine ? WineGlass : d.kind == Kind::Spirit ? Liquor : Tumbler;
@@ -117,29 +118,30 @@ Look lookFor(const substances::Dose& d) {
 
 static constexpr float prepared = 5.7f;
 
-bool supported(Way way) { return way == Way::Vape || way == Way::Pipe || way == Way::Joint || way == Way::Snort || way == Way::Blotter || way == Way::Swallow || way == Way::Eat || way == Way::Drink || way == Way::Shot; }
+bool supported(Way way) { return way == Way::Vape || way == Way::Pipe || way == Way::Bong || way == Way::Joint || way == Way::Snort || way == Way::Blotter || way == Way::Swallow || way == Way::Eat || way == Way::Drink || way == Way::Shot; }
 
 Clip clipFor(const Look& l) {
     if (treat::shows(l.model)) return treat::clipFor(l);
     switch (l.way) {
     case Way::Joint: return {7.9f, 4.4f, {{1.05f, SoundLighter}, {1.75f, SoundBurn}}, 2};
-    case Way::Snort: return {prepared + 5.7f, prepared + 3.4f, {{2.6f, SoundCut}, {3.15f, SoundCut}, {3.95f, SoundCut}, {4.55f, SoundCut}, {prepared + 2.05f, SoundSnort}, {prepared + 2.8f, SoundSnort}}, 6, prepared + 0.1f};
+    case Way::Snort: return {prepared + (l.style == 1 ? 6.2f : 5.7f), prepared + 3.4f, {{2.6f, SoundCut}, {3.15f, SoundCut}, {3.95f, SoundCut}, {4.55f, SoundCut}, {prepared + 2.05f, SoundSnort}, {prepared + 2.8f, SoundSnort}}, 6, prepared + 0.1f};
     case Way::Blotter: return {3.7f, 2.8f, {}, 0};
     case Way::Swallow: return {3.6f, 2.3f, {}, 0};
     case Way::Eat: return {4.2f, 3.2f, {{1.35f, SoundEat}}, 1};
     case Way::Vape: return l.model == Vaporiser ? Clip{7.4f, 4.7f, {{1.5f, SoundBurn}}, 1} : Clip{5.2f, 3.0f, {{0.95f, SoundBurn}}, 1};
     case Way::Pipe: return {7.4f, 4.5f, {{1.05f, SoundLighter}, {1.9f, SoundBurn}}, 2};
+    case Way::Bong: return {8.8f, 4.5f, {{1.05f, SoundLighter}, {1.75f, SoundBurn}, {1.8f, SoundBubble}}, 3};
     case Way::Shot: return {3.8f, 1.9f, {{1.35f, SoundSlurp}}, 1};
     default: return l.model == Can ? Clip{5.6f, 3.9f, {{0.95f, SoundOpen}, {2.1f, SoundSlurp}}, 2} : l.model == Bottle ? Clip{5.6f, 3.9f, {{0.95f, SoundOpen}, {2.1f, SoundSlurp}}, 2} : Clip{4.9f, 3.2f, {{1.4f, SoundSlurp}}, 1};
     }
 }
 
-static void lighter(float t, V flameAt, Scene& s, float stay = 0) {
+static void lighter(float t, V flameAt, Scene& s, float stay = 0, V swing = {0, 0, 0}) {
     float near = during(t, 0.65f, 1.25f, 2.35f + stay, 3.05f + stay);
     if (t < 0.6f || t > 3.2f + stay) return;
     V up = unit(V{0.36f - 0.6f * (1 - near), 1, -0.4f});
     V reach = up * -0.0208f + V{0.0004f, 0, 0.0016f};
-    V base = mix(V{-0.05f, -0.125f, 0.05f}, flameAt + reach, near);
+    V base = mix(V{-0.05f, -0.125f, 0.05f}, flameAt + reach, near) + swing * (4 * near * (1 - near));
     Place body{base, yz(up, V{-0.35f, 0, -1})};
     s.shown[Left] = true;
     s.grip[Left] = around(Left, base + up * 0.0065f, up, V{0.45f, 0, -0.85f}, 0.0024f, 100, 34);
@@ -235,6 +237,61 @@ static void pipe(V mouth, float t, Scene& s) {
     s.view = {-2 * draw - 5 * pulse(t, 4.5f, 5.1f, 5.9f) + 3 * hack, 0.7f * hack, 1.4f * hack + 1.2f * std::sin(t * 31) * pulse(t, 4.4f, 4.6f, 5.0f)};
 }
 
+struct Lean { V base, up, bowl; float held; };
+static Lean bongAt(V mouth, float t) {
+    constexpr float tall = 0.2690f * realMetre;
+    V mouthUp = unit(V{-0.52f, 0.47f, -0.72f}), restUp = unit(V{-0.10f, 0.96f, -0.22f}), below{0.045f, -0.175f, 0.075f};
+    V atMouth = mouth - mouthUp * tall, rest{0.012f, -0.082f, 0.105f};
+    float in = ramp(t, 0, 0.95f), back = ramp(t, 4.5f, 5.3f), out = ramp(t, 7.7f, 8.7f);
+    V base = mix(mix(mix(below, atMouth, in), rest, back), below, out);
+    float held = in * (1 - back);
+    V up = unit(mix(restUp, mouthUp, held));
+    return {base, up, across(mix(V{-0.7f, 0, 1}, V{-0.5f, 1, 0.1f}, held), up), held};
+}
+
+static void bubbling(Place body, V tip, float t, float force, Scene& s) {
+    if (force < 0.05f) return;
+    int i = 0;
+    for (Model m : {Bubbles, Froth}) {
+        float turns = t * 4.5f + 0.5f * i++, cycle = std::floor(turns), u = turns - cycle;
+        V from = (body * Place{tip, {}}).at + V{0, 0.0215f * realMetre * u, 0};
+        s.add(m, {from, around({0, 1, 0}, 137.5f * cycle)}, V{1, 1, 1} * ((0.75f + 0.55f * u) * force));
+    }
+}
+
+static void bongSmoke(Place body, float t, Scene& s) {
+    float full = ramp(t, 1.9f, 3.5f), gone = ramp(t, 3.6f, 4.35f), chamber = full * (1 - ramp(t, 3.55f, 4.0f));
+    if (chamber > 0.03f) s.add(Fog, body * Place{{0, 0.058f * realMetre, 0}, {}}, V{2.1f, 2.4f, 2.1f} * chamber);
+    float low = mix(0.080f, 0.264f, gone), high = mix(0.080f, 0.264f, ramp(t, 2.2f, 3.5f));
+    if (high - low > 0.004f) s.add(Column, body * Place{{0, low * realMetre, 0}, {}}, V{1, high - low, 1});
+}
+
+static void bong(V mouth, float t, Scene& s) {
+    Lean at = bongAt(mouth, t);
+    Place body{at.base, yz(at.up, at.bowl)};
+    s.shown[Right] = true;
+    s.grip[Right] = around(Right, at.base + at.up * (0.196f * realMetre), at.up, mix(V{-1, 0, -0.12f}, V{-0.95f, 0.9f, -0.35f}, at.held), 0.0116f, 70, 30);
+    s.elbow[Left] = {-0.125f, -0.1f, -0.05f};
+    s.elbow[Right] = mix(V{0.12f, -0.15f, 0}, V{0.055f, -0.19f, -0.01f}, at.held);
+    s.add(Bong, body), s.add(Stem, body);
+    s.end = at.base + at.up * (0.2690f * realMetre);
+    V out = unit(V{0, 1, 1}), bowl = V{0, 0.055f, 0.031f} + out * 0.066f;
+    Place rim = body * Place{bowl * realMetre, yz(across({0, 1, 0}, out), out)};
+    float draw = during(t, 1.75f, 2.1f, 4.1f, 4.4f), lit = during(t, 1.5f, 1.9f, 4.3f, 6.5f);
+    s.glow = lit * (0.3f + 0.7f * draw);
+    if (s.glow > 0.02f) s.add(Ember, rim * Place{{0, 0, 0.0008f * realMetre}, {}}, V{1.6f, 1.6f, 0.65f} * (0.8f + 0.2f * s.glow));
+    bubbling(body, {0, 0.013f, -0.011f}, t, draw, s);
+    bongSmoke(body, t, s);
+    float shake = 0.05f * draw;
+    s.liquid = {true, Bong, body, 0.36f, unit(V{shake * std::sin(t * 37), 1, shake * std::sin(t * 29 + 1)})};
+    s.tip = rim.at;
+    s.wisp = lit * (1 - 0.7f * draw);
+    s.exhale = during(t, 5.2f, 5.45f, 6.4f, 6.9f);
+    lighter(t, rim.at + V{-0.0026f, 0.0006f, 0}, s, 0.75f, {-0.022f, 0.012f, 0.012f});
+    float hack = cough(t, 6.7f) + 0.8f * cough(t, 7.35f), sink = pulse(t, 5.6f, 6.6f, 8.6f);
+    s.view = {3 * during(t, 0.6f, 1.3f, 4.2f, 4.7f) - 2 * draw - 7 * pulse(t, 4.5f, 5.3f, 6.3f) + 4 * hack, 0.9f * hack + 1.2f * sink * std::sin(t * 1.9f), 1.6f * hack + 2.4f * sink * std::sin(t * 1.5f)};
+}
+
 struct Tray { Place place; V normal; };
 static Q rolled(float degrees) { return around(V{0, 0, 1}, degrees); }
 
@@ -248,7 +305,7 @@ static void tipBag(const Tray& tray, float t, Scene& s) {
     s.shown[Right] = true;
     s.grip[Right] = rod(Right, at, up, palm, 58, 46, 8);
     s.add(Bag, {at - up * 0.0064f, yz(-up, palm)});
-    if (tip > 0.9f && t < 1.75f) s.add(Grains, {at - up * 0.0122f, {}}, V{1, 1 + 0.12f * std::sin(t * 41), 1});
+    if (tip > 0.9f && t < 1.75f) s.add(Grains, {at - up * 0.0122f, around(V{0, 1, 0}, 77.f * (float)(int)(t * 30))}, V{1, 1 + 0.12f * std::sin(t * 41), 1});
 }
 
 struct Blade { V at; float yaw, tilt; };
@@ -281,13 +338,25 @@ static void useCard(const Tray& tray, float t, Scene& s) {
 
 static void showPowder(const Tray& tray, float t, const float pulls[2], Scene& s) {
     static constexpr float depth[2] = {0.0035f, -0.0030f};
-    float poured = ramp(t, 1.2f, 1.8f), cut = ramp(t, 2.6f, 3.6f), first = ramp(t, 3.92f, 4.35f), second = ramp(t, 4.56f, 4.95f), rest = 1 - 0.45f * first - 0.55f * second;
-    if (poured > 0.02f && rest > 0.03f) s.add(Heap, tray.place * Place{{0, 0.0008f, 0.0002f}, around(V{0, 1, 0}, 40 * cut)}, V{(0.35f + 0.65f * poured) * mix(1.f, 1.55f, cut) * rest, poured * mix(1.f, 0.34f, cut) * mix(0.5f, 1.f, rest), (0.35f + 0.65f * poured) * mix(1.f, 1.2f, cut) * rest});
+    static constexpr Model stages[] = {Heap, Heap1, Heap2, Heap3, Heap4};
+    static constexpr float begin = 2.6f, beat = 0.17f, flat = 0.0008f;
+    float poured = ramp(t, 1.2f, 1.8f), cut = ramp(t, begin, 3.6f), first = ramp(t, 3.92f, 4.35f), second = ramp(t, 4.56f, 4.95f), rest = 1 - 0.45f * first - 0.55f * second;
+    int chops = t < begin ? 0 : std::min((int)((t - begin) / beat), 6), stage = std::min(4, (chops * 2 + 1) / 3);
+    if (poured > 0.02f) s.add(Dust, tray.place * Place{{0, flat, 0}, {}}, V{mix(0.45f, 1.f, cut) * mix(0.5f, 1.f, poured), 1, mix(0.45f, 1.f, cut) * mix(0.5f, 1.f, poured)});
+    if (poured > 0.02f && rest > 0.03f) {
+        float wide = (0.35f + 0.65f * poured) * std::sqrt(rest), press = chops > 0 && chops < 6 ? 0.05f * std::exp(-9 * std::fmod(t - begin, beat) / beat) : 0;
+        s.add(stages[stage], tray.place * Place{{0, flat, 0.0002f}, {}}, V{wide * (1 + press), poured * mix(0.55f, 1.f, rest) * (1 - 2 * press), wide * (1 + press)});
+    }
+    if (chops > 0 && chops < 6) {
+        float hop = std::fmod(t - begin, beat) / beat;
+        V edge = bladeAt(t).at;
+        if (hop < 0.9f) s.add(Crumbs, tray.place * Place{{edge.x, flat + 0.0006f, edge.z}, around(V{0, 1, 0}, 77.f * (float)chops)}, V{0.5f + 0.7f * hop, 0.15f + 3.4f * hop * (1 - hop), 0.5f + 0.7f * hop});
+    }
     for (int i = 0; i < 2; i++) {
         float made = i ? second : first, left = 1 - pulls[i], neat = i ? ramp(t, 5.42f, 5.54f) : ramp(t, 5.12f, 5.24f);
         if (made < 0.03f || left < 0.02f) continue;
-        Place start{{-0.0078f + 0.0155f * pulls[i], 0.0008f, depth[i] + 0.0008f * (1 - neat)}, around(V{0, 1, 0}, 5 * (1 - neat))};
-        s.add(i ? SecondLine : Powder, tray.place * start, V{made * left, mix(0.9f, 1.5f, neat), mix(2.3f, 1.4f, neat)});
+        Place start{{-0.0078f + 0.0155f * pulls[i], flat, depth[i] + 0.0008f * (1 - neat)}, around(V{0, 1, 0}, 5 * (1 - neat))};
+        s.add(i ? SecondLine : Powder, tray.place * start, V{made * left, mix(0.72f, 1.08f, neat), mix(1.55f, 1.05f, neat)});
     }
 }
 
@@ -435,13 +504,14 @@ static void drink(const Look& l, float t, Scene& s) {
     if (!shot) s.view.x += -0.8f * lift * std::sin(t * 9);
 }
 
-static void wipeMouth(V mouth, float t, float from, Scene& s) {
-    float close = during(t, from, from + 0.3f, from + 0.55f, from + 0.85f), across = ramp(t, from + 0.25f, from + 0.6f);
+static void wipeMouth(V mouth, float t, float from, Scene& s, float pace = 1) {
+    float close = during(t, from, from + 0.3f * pace, from + 0.55f * pace, from + 0.85f * pace), across = ramp(t, from + 0.25f * pace, from + 0.6f * pace);
     if (close <= 0.001f) return;
     V at = mix(V{-0.055f, -0.13f, 0.045f}, mouth + V{mix(0.006f, -0.010f, across), -0.004f, 0.012f}, close);
     s.shown[Left] = true;
-    s.elbow[Left] = {-0.11f, -0.15f, 0.03f};
-    s.grip[Left] = {at, yz(unit(V{0.88f, 0.42f, 0.1f}), V{0, -0.15f, 1}), 34, 16, 0, 0};
+    s.elbow[Left] = mix(V{-0.133f, -0.127f, 0.034f}, V{-0.13f, -0.135f, 0}, close);
+    V along = unit(mix(V{0.3f, 0.45f, 0.95f}, V{0.88f, 0.42f, 0.1f}, close)), palm = mix(V{0.6f, 0.3f, 0.1f}, V{0, -0.15f, 1}, close);
+    s.grip[Left] = {at, yz(along, palm), 34, 16, 0, 0};
 }
 
 static void coughInHand(V mouth, float t, int coughs, Scene& s) {
@@ -457,9 +527,14 @@ static void coughInHand(V mouth, float t, int coughs, Scene& s) {
 
 int coughsOf(float burn) { return burn < 0.36f ? 0 : burn < 0.62f ? 1 : burn < 0.9f ? 2 : 3; }
 
-static void reaction(V mouth, const Swig& w, Scene& s) {
+static void headBack(Scene& s, float amount, float aside);
+static void shiver(Scene& s, float t, float amount);
+
+static void reaction(V mouth, const Swig& w, int style, Scene& s) {
     float t = w.after;
     if (w.taste == Taste::Beer) {
+        if (style == 1) return headBack(s, 0.6f * pulse(t, 0, 0.35f, 1.1f), 14);
+        if (style == 2) shiver(s, t, 0.5f * pulse(t, 0, 0.3f, 0.9f));
         wipeMouth(mouth, t, 0.15f, s);
         s.view = s.view + V{-2 * pulse(t, 0, 0.3f, 1.0f), 0, 0};
         return;
@@ -491,8 +566,77 @@ Scene swigAt(const Look& look, const Swig& w) {
     else if (l.model == Can) s.add(CanTab, body * Place{{0, 0.0289f, 0.0006f}, {}});
     float tip = l.model == ShotGlass ? 17.f : 9 + 7 * (1 - w.level);
     s.view = {-tip * lift - 1.2f * w.gulp, 0, 0};
-    if (w.after >= 0) reaction(look.mouth, w, s);
+    if (w.after >= 0) reaction(look.mouth, w, look.style, s);
     return s;
+}
+
+static void carry(Scene& s, V off, Q spin) {
+    V pivot = s.grip[Right].at;
+    auto move = [&](V at) { return pivot + off + turn(spin, at - pivot); };
+    s.grip[Right].at = pivot + off, s.grip[Right].facing = spin * s.grip[Right].facing;
+    for (int i = 0; i < s.count; i++) s.props[i].place = {move(s.props[i].place.at), spin * s.props[i].place.facing};
+    if (s.liquid.shown) s.liquid.place = {move(s.liquid.place.at), spin * s.liquid.place.facing};
+    s.tip = move(s.tip), s.end = move(s.end);
+}
+
+static void turnOver(Scene& s, float amount, float yaw, float roll) { carry(s, V{-0.006f, 0.008f, -0.004f} * amount, around(V{0, 1, 0}, yaw * amount) * around(V{0, 0, 1}, roll * amount)); }
+
+static void headBack(Scene& s, float amount, float aside) { s.view = s.view + V{-9 * amount, aside * amount, 0}; }
+
+static void shiver(Scene& s, float t, float amount) { s.view = s.view + V{1.1f * std::sin(t * 23), 3.6f * std::sin(t * 17), 1.6f * std::sin(t * 29)} * amount; }
+
+static void smoked(const Look& l, const Clip& clip, float t, Scene& s) {
+    float out = l.way == Way::Joint ? 4.5f : l.way == Way::Pipe ? 4.6f : l.way == Way::Bong ? 5.1f : l.model == Vaporiser ? 4.7f : 3.0f;
+    float idle = during(t, out + 0.2f, out + 0.6f, clip.length - 1.3f, clip.length - 0.85f);
+    if (l.style == 1) {
+        headBack(s, pulse(t, out - 0.2f, out + 0.6f, out + 1.7f), 0);
+        if (l.way != Way::Bong) turnOver(s, idle, 24, 16 * std::sin(t * 2.6f));
+        return;
+    }
+    headBack(s, 0.35f * pulse(t, out - 0.2f, out + 0.5f, out + 1.5f), 34);
+    float hack = cough(t, out + 0.9f);
+    s.view = s.view + V{3.5f, 1.2f, -1.5f} * hack;
+    if (l.way != Way::Bong) carry(s, V{0.012f, -0.016f, 0.004f} * idle + V{0, -0.003f, 0} * hack, around(V{1, 0, 0}, 12 * idle));
+}
+
+static void sniffed(const Look& l, float time, Scene& s) {
+    float t = time - prepared;
+    if (l.style == 1) {
+        if (t > 4.8f) {
+            wipeMouth(l.mouth + V{0, 0.006f, 0.001f}, t, 4.82f, s, 1.5f);
+        }
+        headBack(s, pulse(t, 3.5f, 4.1f, 4.9f), 0);
+    } else shiver(s, t, pulse(t, 3.45f, 3.8f, 4.9f));
+}
+
+static void tasted(const Look& l, const Clip& clip, float t, Scene& s) {
+    float done = clip.hit;
+    if (l.style == 1) return headBack(s, 0.7f * pulse(t, done - 0.3f, done + 0.2f, done + 0.9f), -10);
+    shiver(s, t, 0.7f * pulse(t, done, done + 0.3f, std::min(done + 1.2f, clip.length)));
+}
+
+static void drunk(const Look& l, const Clip& clip, float t, Scene& s) {
+    bool shot = l.model == ShotGlass, sealed = vesselOf(l.model).sealed;
+    float before = sealed ? 1.45f : 0.72f, end = clip.length - 0.9f;
+    if (l.style == 1) {
+        if (!shot) wipeMouth(l.mouth, t, clip.length - 1.32f, s, 1.5f);
+        else headBack(s, 0.8f * pulse(t, 1.1f, 1.5f, 2.1f), 0);
+        return;
+    }
+    if (!sealed) {
+        float swirl = pulse(t, 0.3f, before - 0.12f, before + 0.15f), turnOf = t * 15;
+        carry(s, V{0.0035f * std::cos(turnOf), 0, 0.0035f * std::sin(turnOf)} * swirl, around(V{0, 0, 1}, 5 * swirl * std::cos(turnOf)));
+    }
+    shiver(s, t, (shot ? 1.f : 0.3f) * pulse(t, end - 0.6f, end - 0.2f, clip.length));
+}
+
+static void flavour(const Look& l, const Clip& clip, float t, Scene& s) {
+    switch (l.way) {
+    case Way::Joint: case Way::Vape: case Way::Pipe: case Way::Bong: return smoked(l, clip, t, s);
+    case Way::Snort: return sniffed(l, t, s);
+    case Way::Blotter: case Way::Swallow: case Way::Eat: return tasted(l, clip, t, s);
+    default: return drunk(l, clip, t, s);
+    }
 }
 
 Scene sceneAt(const Look& look, float t) {
@@ -507,11 +651,13 @@ Scene sceneAt(const Look& look, float t) {
     case Way::Snort: snort(look.mouth, t, s); break;
     case Way::Vape: vape(look, t, s); break;
     case Way::Pipe: pipe(look.mouth, t, s); break;
+    case Way::Bong: bong(look.mouth, t, s); break;
     case Way::Blotter:
     case Way::Swallow: placeOnTongue(look, t, s); break;
     case Way::Eat: eat(look, t, s); break;
     default: drink(look, t, s);
     }
+    if (look.style > 0) flavour(look, clip, t, s);
     return s;
 }
 

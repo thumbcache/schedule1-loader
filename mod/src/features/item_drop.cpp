@@ -1,3 +1,4 @@
+#include "cleanup.hpp"
 #include "game.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
@@ -5,16 +6,21 @@
 #include "weapons.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
+#include <set>
+#include <sstream>
 
 namespace inv::drops {
 static constexpr const char* markKey = "leet.drops";
 static constexpr const char* askKey = "leet.drop.ask";
+static constexpr const char* soonKey = "leet.drop.soon";
 
 struct Thing {
     il::Held object, body, prompt;
-    std::string item;
+    std::string item, label;
     float seen[3] = {}, spawned = 0, check = 0;
+    bool home = false, warned = false;
 };
 
 struct State {
@@ -23,6 +29,9 @@ struct State {
     std::map<unsigned, float> retry;
     std::deque<Ask> asks;
     std::vector<std::string> owed;
+    std::set<unsigned> soon;
+    std::string soonSent;
+    cleanup::Cursor cursor;
     std::vector<std::string> sent = std::vector<std::string>(dropCap);
     Turn turn;
     il::Held holder;
@@ -111,6 +120,11 @@ static Object* addTo(Object* object, Class* type) { return type ? il::call(objec
 static void shape(Object* copy, Object* item) {
     Object* stored = partOn(copy, il::cls("ScheduleOne.Storage", "StoredItem"));
     if (il::alive(stored)) {
+        if (isCash(item))
+            if (Object* looks = il::get<Object*>(stored, "Visuals", nullptr); il::alive(looks)) {
+                float amount = cashOf(item);
+                il::call(looks, "ShowAmount", {&amount});
+            }
         if (il::isA(stored, il::cls("ScheduleOne.Packaging", "FilledPackaging_StoredItem")) || il::isA(stored, il::cls("ScheduleOne.Product", "Product_Stored")))
             if (Object* looks = il::get<Object*>(stored, "Visuals", nullptr); il::alive(looks)) il::call(looks, "ApplyVisuals", {item}, "ProductItemInstance");
         il::callStatic(unity("Object"), "Destroy", {stored}, "Object");
@@ -158,11 +172,12 @@ static void prompt(Thing& t, Object* copy, Object* box, Object* item) {
     Object* interact = addTo(copy, il::cls("ScheduleOne.Interaction", "InteractableObject"));
     if (!il::alive(interact)) return;
     int count = countOf(item);
-    std::string text = "Pick up " + il::text(il::call(item, "get_Name")) + (count > 1 ? " (" + std::to_string(count) + ")" : "");
+    std::string text = isCash(item) ? "Pick up $" + std::to_string((int)cashOf(item)) : "Pick up " + il::text(il::call(item, "get_Name")) + (count > 1 ? " (" + std::to_string(count) + ")" : "");
     il::call(interact, "SetMessage", {il::str(text)}, "String");
     il::write(interact, "MaxInteractionRange", 3.f);
     il::setRef(interact, "displayLocationCollider", box);
     t.prompt.set(interact);
+    t.label = text;
     il::call(copy, "SetActive", {&yes});
 }
 
@@ -217,6 +232,7 @@ static void moveTo(Thing& t, Vec3 position) {
 
 static void follow(Thing& t, Drop& drop) {
     Vec3 now = vec(transformOf(t.object.object), "get_position"), at{drop.at[0], drop.at[1], drop.at[2]}, gap = now - at;
+    t.home = state.turn.host && cleanup::owned(now);
     float apart = std::sqrt(gap.x * gap.x + gap.y * gap.y + gap.z * gap.z);
     if (now.y < t.spawned - 25) return moveTo(t, {at.x, t.spawned + 0.3f, at.z});
     if (!state.turn.host) {
@@ -309,6 +325,18 @@ std::string spill(Object* item, int number) {
     if (!il::alive(state.turn.player)) return "Items cannot be dropped right now.";
     Drop drop;
     around(drop, number);
+    drop.kept = true;
+    return put(item, drop);
+}
+
+std::string lay(Object* item, float x, float y, float z) {
+    if (!state.turn.host || state.turn.frozen) return "Items cannot be dropped right now.";
+    if (std::string why = unavailable(true); !why.empty()) return why;
+    Drop drop;
+    float side = 0.12f * ((int)(state.ground.next % 3) - 1);
+    drop.at[0] = x + side, drop.at[1] = y, drop.at[2] = z - side;
+    drop.yaw = state.ground.next * 47 % 360;
+    drop.kept = true;
     return put(item, drop);
 }
 
@@ -336,6 +364,67 @@ static void take(unsigned id) {
     state.asks.push_back(ask);
 }
 
+static Thing* shown(unsigned id) {
+    auto it = state.things.find(id);
+    return it != state.things.end() && il::alive(it->second.object.object) ? &it->second : nullptr;
+}
+
+static bool clearDrop(int index) {
+    Drop& drop = state.ground.all[index];
+    Thing* t = shown(drop.id);
+    if (!t) return false;
+    Vec3 at = vec(transformOf(t->object.object), "get_position");
+    if (cleanup::sheltered(at)) return false;
+    unsigned id = drop.id;
+    logf("drops: item %u cleared after %d seconds", id, (int)drop.age);
+    state.ground.remove(id);
+    remove(id);
+    state.moved = true;
+    return true;
+}
+
+static std::set<unsigned> overflow(const cleanup::Options& o) {
+    std::set<unsigned> out;
+    int excess = (int)state.ground.all.size() - o.dropMost;
+    for (auto& d : state.ground.all)
+        if ((int)out.size() < excess && !cleanup::guarded(d.age, d.kept, o.dropMinutes)) out.insert(d.id);
+    return out;
+}
+
+static void age(float dt) {
+    cleanup::Options o = cleanup::options();
+    std::set<unsigned> over = overflow(o);
+    for (auto& d : state.ground.all) {
+        d.age += dt;
+        Thing* t = shown(d.id);
+        d.notice = cleanup::noticed(d.notice, t && !t->home && (over.count(d.id) || cleanup::warns(d.age, o.dropMinutes)), dt);
+    }
+    auto count = [] { return (int)state.ground.all.size(); };
+    auto expire = [&](int i) {
+        Drop& d = state.ground.all[i];
+        return cleanup::ripe(d.notice) && (over.count(d.id) || cleanup::expired(d.age, o.dropMinutes)) && clearDrop(i);
+    };
+    cleanup::sweep(state.cursor, dropCap, 1, count, expire, {});
+}
+
+static void warn() {
+    for (auto& drop : state.ground.all) {
+        Thing* t = shown(drop.id);
+        if (!t || !il::alive(t->prompt.object)) continue;
+        bool soon = state.turn.host ? drop.notice > 0 : state.soon.count(drop.id) > 0;
+        if (soon == t->warned) continue;
+        t->warned = soon;
+        il::call(t->prompt.object, "SetMessage", {il::str(soon ? t->label + " - clears soon" : t->label)}, "String");
+    }
+}
+
+static std::string soonList() {
+    std::string out;
+    for (auto& d : state.ground.all)
+        if (d.notice > 0) out += std::to_string(d.id) + " ";
+    return out;
+}
+
 static void watchPrompts() {
     Object* manager = il::singleton(il::cls("ScheduleOne.Interaction", "InteractionManager"));
     Object* used = manager ? il::call(manager, "get_InteractedObject") : nullptr;
@@ -350,6 +439,7 @@ static void mark(uint64_t lobby) {
     if (state.marked != lobby) {
         setLobbyData(lobby, markKey, "1");
         state.sent.assign(dropCap, "");
+        state.soonSent.clear();
         state.marked = lobby;
     }
     for (int i = 0; i < dropCap; i++) {
@@ -358,6 +448,7 @@ static void mark(uint64_t lobby) {
         setLobbyData(lobby, slotKey(i), text);
         state.sent[i] = text;
     }
+    if (std::string soon = soonList(); soon != state.soonSent) setLobbyData(lobby, soonKey, state.soonSent = soon);
 }
 
 static bool readable(const std::string& text) {
@@ -392,6 +483,9 @@ static void mirror(uint64_t lobby) {
         for (int i = 0; i < dropCap; i++)
             if (auto d = decodeDrop(lobbyData(lobby, slotKey(i)))) all.push_back(*d);
     state.ground.all = all;
+    std::istringstream soon(lobbyData(lobby, soonKey));
+    state.soon.clear();
+    for (unsigned id; soon >> id;) state.soon.insert(id);
 }
 
 static void settle(const Ask& ask, const Answer& answer) {
@@ -438,9 +532,17 @@ static void network(float dt) {
     mark(lobby);
 }
 
-void load(const std::vector<std::string>& lines) {
-    for (auto& line : lines)
-        if (auto d = decodeDrop(line)) state.ground.add(*d);
+void load(const std::vector<std::string>& lines, const std::string& ages) {
+    std::istringstream times(ages);
+    for (auto& line : lines) {
+        std::string token;
+        times >> token;
+        auto d = decodeDrop(line);
+        if (!d) continue;
+        d->age = std::max(0.f, (float)std::atof(token.c_str()));
+        d->kept = !token.empty() && token.back() == 'k';
+        state.ground.add(*d);
+    }
     if (!lines.empty()) logf("drops: %d items loaded", (int)state.ground.all.size());
 }
 
@@ -453,8 +555,10 @@ void enter(bool saves) {
 void tick(const Turn& turn) {
     if (!state.ready) return;
     state.turn = turn;
+    if (turn.host && state.saves && !turn.frozen && !turn.paused) age(turn.dt);
     network(turn.dt);
     sync(turn.dt);
+    warn();
     watchPrompts();
     if ((state.sinceOwed += turn.dt) > 1 && !turn.frozen) state.sinceOwed = 0, deliver();
 }
@@ -463,6 +567,7 @@ static void unpublish() {
     uint64_t lobby = lobbyId();
     if (!lobby || state.marked != lobby) return;
     setLobbyData(lobby, markKey, "");
+    setLobbyData(lobby, soonKey, "");
     for (int i = 0; i < dropCap; i++)
         if (!state.sent[i].empty()) setLobbyData(lobby, slotKey(i), "");
 }
@@ -485,6 +590,12 @@ std::vector<std::string> owed() {
     std::vector<std::string> out = state.owed;
     for (auto& a : state.asks)
         if (!a.take) out.push_back(a.drop.item);
+    return out;
+}
+
+std::string ages() {
+    std::string out;
+    for (auto& d : state.ground.all) out += std::to_string((int)d.age) + (d.kept ? "k " : " ");
     return out;
 }
 

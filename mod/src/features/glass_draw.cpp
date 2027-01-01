@@ -176,7 +176,7 @@ static void teethOf(Sheet& sheet, int part, const Flat& f, const Pose& pose, con
 
 void drawSite(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool hidden) {
     bool open = s.pane->flags & Open, both = s.pane->flags & Double;
-    if (s.state != Broken && hidden) {
+    if (s.state < Broken && hidden) {
         face(sheet, 0, s.flat, pose, false);
         if (both) face(sheet, 0, s.flat, pose, true);
     }
@@ -184,8 +184,8 @@ void drawSite(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool
         damage(sheet, s, pose, seed, false);
         if (both || open) damage(sheet, s, pose, seed, true);
     }
-    if (s.state != Broken) return;
-    teethOf(sheet, 1 + (open ? Clear : Tinted), s.flat, pose, s, seed);
+    if (s.state < Broken) return;
+    if (s.state == Broken) teethOf(sheet, 1 + (open ? Clear : Tinted), s.flat, pose, s, seed);
     if (open) return;
     face(sheet, 1 + Hollow, s.flat, pose, false);
     if (both) face(sheet, 1 + Hollow, s.flat, pose, true);

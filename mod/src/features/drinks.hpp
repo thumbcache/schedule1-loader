@@ -115,6 +115,7 @@ std::vector<Order> takeOrders();
 void openBar(int bottle);
 void closeBar();
 bool barOpen();
+std::vector<std::string> learned();
 void drawBar();
 void setBot(int scene);
 }

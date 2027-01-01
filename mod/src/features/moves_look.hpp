@@ -5,7 +5,7 @@
 namespace moves::look {
 void prepare(const Frame& f);
 void lunge(Object* officer, float seconds);
-void share(Act act);
+void share(const std::string& text);
 bool climb(Object* ladder, use::V feet, Doing& out);
 void leave();
 }

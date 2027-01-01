@@ -103,7 +103,7 @@ static void shelfRow(const View& v, const ShelfRow& row, float w) {
     icon(b.model, {p.x + 5 * G, p.y + 3 * G}, 38 * G, dim);
     write({p.x + 50 * G, p.y + 15 * G}, b.name, 13, tone(0xFFFFFF, dim));
     std::string rest = std::string(partInfo[b.part].name) + ", " + std::to_string(std::max(left, 0)) + " left";
-    write({p.x + 50 * G, p.y + 31 * G}, rest.c_str(), 11, tone(lit ? 0xE0E0E0 : 0xA8A8A8, dim));
+    write({p.x + 50 * G, p.y + 31 * G}, rest.c_str(), 11, tone(lit ? 0xE0E0E0 : 0xBCBCBC, dim));
     ImGui::PopID();
 }
 
@@ -213,6 +213,7 @@ static void counterTop() {
     d->AddRectFilled(edge, b, tone(0x2F2620));
     for (int i = 0; i < 9; i++) {
         float y = topY - 24 + i * 21 + (i * 7 % 5);
+        if (y > sceneY + sceneH - 5) break;
         d->AddLine(inside(sceneX, y), inside(sceneX + sceneW, y + (i % 3 - 1) * 3), tone(0x201914, 0.55f), (1 + i % 2) * G);
     }
     d->AddLine(edge, inside(sceneX + sceneW, topY - 34), tone(0x6B5747), 1.5f * G);
@@ -256,8 +257,8 @@ static void gauge(float level, unsigned rgb) {
     if (level > 0) d->AddRectFilled(inside(x + 4, low - unit * std::min(level, 3.f)), inside(x + 16, low), tone(rgb, 0.95f), 2 * G);
     if (level > 0) d->AddLine(inside(x - 5, low - unit * std::min(level, 3.f)), inside(x + 25, low - unit * std::min(level, 3.f)), tone(0xFFFFFF), 2 * G);
     static const char* marks[] = {"1/2", "1", "1 1/2", "2", "2 1/2", "3"};
-    for (int i = 0; i < 6; i++) write(inside(x + 30, low - unit * (i + 1) / 2.f), marks[i], 12, tone(i % 2 ? 0xFFFFFF : 0xA8A8A8));
-    centered(x + 10, low + 16, "Measures", 11, tone(0xA8A8A8));
+    for (int i = 0; i < 6; i++) write(inside(x + 30, low - unit * (i + 1) / 2.f), marks[i], 12, tone(i % 2 ? 0xFFFFFF : 0xBCBCBC));
+    centered(x + 10, low + 16, "Measures", 11, tone(0xBCBCBC));
 }
 
 static bool owned(const View& v, int glass) { return v.glasses >> glass & 1; }
@@ -406,14 +407,14 @@ static void contents(const View& v) {
         write(inside(915, y + 14), partInfo[i].name, 13, tone(0xFFFFFF));
         std::string amount = ice ? "some" : amountText(now.mix.amount[i]);
         ImVec2 p = inside(1150, y + 14);
-        write({p.x - ui::measure(amount.c_str(), 13).x, p.y}, amount.c_str(), 13, tone(0xA8A8A8));
+        write({p.x - ui::measure(amount.c_str(), 13).x, p.y}, amount.c_str(), 13, tone(0xBCBCBC));
         y += 31;
     }
-    if (y == 120) write(inside(885, 134), "Empty", 13, tone(0xA8A8A8));
+    if (y == 120) write(inside(885, 134), "Empty", 13, tone(0xBCBCBC));
     if (now.mix.method != None && now.phase == Pouring) {
         std::string done = now.mix.method == Shake ? "Shaken, " : "Stirred, ";
         done += now.mix.blend > 0.8f ? "nicely" : now.mix.blend > 0.45f ? "well enough" : "badly";
-        write(inside(885, y + 14), done.c_str(), 13, tone(0xA8A8A8));
+        write(inside(885, y + 14), done.c_str(), 13, tone(0xBCBCBC));
     }
     bool some = now.mix.volume() > 0.4f && !now.pour.begun && now.phase == Pouring, blended = now.mix.method != None;
     auto button = [&](const char* label, float x, float by, float w, bool usable, bool main) {
@@ -438,7 +439,7 @@ static void resultScene() {
     char line[96];
     snprintf(line, sizeof line, "%s, %d%% alcohol", proofName(r.proof), r.proof);
     centered(textX, 458, line, 14, tone(0xD0D0D0));
-    centered(textX, 484, now.first ? "New recipe card!" : r.note.c_str(), 14, tone(now.first ? 0x3BB727 : 0xA8A8A8));
+    centered(textX, 484, now.first ? "New recipe card!" : r.note.c_str(), 14, tone(now.first ? 0x3BB727 : 0xBCBCBC));
     ImGui::SetCursorScreenPos(inside(textX - 140, 610));
     if (ui::gameButton("Make another", {134 * G, 36 * G}, 0x278218, 0x3BB727, 15)) return reset(-1);
     ImGui::SetCursorScreenPos(inside(textX + 6, 610));
@@ -479,7 +480,7 @@ static void cards(const View& v) {
     }
     char text[96];
     snprintf(text, sizeof text, "%d of %d found. Mix something close to a card and it turns up here.", (int)v.known.size(), (int)recipes().size());
-    write(inside(24, 640), text, 13, tone(0xA8A8A8));
+    write(inside(24, 640), text, 13, tone(0xBCBCBC));
 }
 
 struct Step { int bottle; float amount; };
@@ -550,8 +551,8 @@ void drawBar() {
     if (shown <= 0) return;
     auto v = view();
     G = servers::uiScale(ImGui::GetIO().DisplaySize.y);
-    if (ui::gamePanel("drinks", "Drinks", width, height, shown)) {
-        ImGui::SetCursorScreenPos(inside(width - 120, 17));
+    if (ui::gamePanel("drinks", "Drinks", width, height, shown, ui::Look::Red)) {
+        ImGui::SetCursorScreenPos(inside(width - 120, 5));
         if (ui::gameButton("Close", {100 * G, 26 * G}, 0x707070, 0x4D4D4D, 14)) closeBar();
         static const char* names[] = {"Mix", "Cards"};
         ui::gameTabs(names, 2, tab);

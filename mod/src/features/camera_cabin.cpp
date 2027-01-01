@@ -1,5 +1,6 @@
 #include "camera_cabin.hpp"
 #include "camera_cast.hpp"
+#include "car_people.hpp"
 #include "cars.hpp"
 #include "models.hpp"
 
@@ -9,12 +10,16 @@ static const Seat seats[] = {
     {"shitbox", {-0.383f, 0.645f, -0.03f}}, {"cheetah", {-0.37f, 0.545f, -0.22f}}, {"hounddog", {-0.383f, 0.615f, 0}},
     {"veeper", {-0.45f, 1.21f, 1.13f}}, {"bruiser", {-0.40f, 0.81f, -0.17f}}, {"dinkler", {-0.45f, 1.03f, 0.52f}}, {"hotbox", {-0.42f, 1.08f, 0.08f}},
     {"leet_apex", {-0.36f, 0.27f, 0.18f}}, {"leet_vintage", {-0.33f, 0.75f, -0.20f}}, {"leet_coupe", {0, 0.31f, 0.33f}}, {"leet_muscle", {-0.38f, 0.50f, -0.10f}}, {"leet_tourer", {-0.38f, 0.45f, -0.10f}},
+    {"leet_trail", {-0.37f, 0.74f, 0.09f}}, {"leet_hauler", {-0.407f, 0.83f, 0.30f}},
+    {"leet_hyper", {-0.36f, 0.188f, -0.279f}}, {"leet_racer", {-0.36f, 0.272f, -0.477f}}, {"leet_grand", {-0.36f, 0.3f, -0.594f}}, {"leet_tuner", {-0.36f, 0.348f, -0.522f}},
+    {"leet_pipit", {-0.33f, 0.51f, -0.179f}}, {"leet_saloon", {-0.36f, 0.438f, -0.195f}}, {"leet_castle", {-0.39f, 0.53f, -0.07f}}, {"leet_compact", {-0.305f, 0.395f, 0.058f}},
 };
 
 struct Car {
     il::Held vehicle, base, room, wheel, paint;
     std::vector<il::Held> hidden;
     V eye, rim;
+    const cars::seats::Cabin* plan = nullptr;
     float steer = 0;
     bool in = false;
 };
@@ -106,6 +111,9 @@ bool enter(Object* player, Object* vehicle) {
     Object* mine = mySeat(player, vehicle, driver);
     car.eye = eyeFor(seat, within(root, mine), within(root, driver));
     car.rim = (seat ? seat->eye : car.eye) + V{0, -0.29f, 0.47f};
+    car.plan = cars::seats::cabinLike(style.empty() ? code : style);
+    if (V at; cars::people::eye(vehicle, std::max(cars::people::seatOf(player, vehicle), 0), at)) car.eye = at;
+    if (car.plan) car.rim = car.plan->rim.at;
     car.vehicle.set(vehicle), car.base.set(root);
     bool furnished = true;
     if (style.empty()) furnished = seat && furnish(vehicle, root, *seat);
@@ -146,7 +154,7 @@ void follow(float dt) {
     if (!t) return;
     float wanted = il::get<float>(car.vehicle.object, "<CurrentSteerAngle>k__BackingField", 0) * 4.5f;
     car.steer = toward(car.steer, wanted, 12, dt);
-    Q facing = use::euler({22, 0, 0}) * use::euler({0, 0, -car.steer});
+    Q facing = car.plan ? car.plan->rim.facing(car.steer) : use::euler({22, 0, 0}) * use::euler({0, 0, -car.steer});
     put(t, "set_localPosition", car.rim), put(t, "set_localRotation", facing);
 }
 

@@ -52,8 +52,11 @@ Figure climbing(const Ladder& l) {
     return f;
 }
 
-Figure vaulting(float height, float reach, float risen, float share) {
+Figure overWith(Over over, float top, float away, float share);
+
+Figure vaulting(float height, float reach, float risen, float share, Over over) {
     float top = height - risen, pushed = use::ramp(share, 0.35f, 0.75f), away = reach * (1 - pushed * 1.5f);
+    if (over != Over::Hands) return overWith(over, top, away, share);
     Figure f;
     f.hips = {0, 0.88f, -0.12f * (1 - pushed)};
     f.pelvis = use::euler({use::mix(8, 32, pushed), 0, 0}), f.back = {22, 0, 0}, f.look = {-24, 0, 0};

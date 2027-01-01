@@ -2,6 +2,7 @@
 #include "trips_model.hpp"
 #include "game.hpp"
 #include <atomic>
+#include <functional>
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
@@ -17,6 +18,12 @@ struct Options {
 extern Options opt;
 
 struct Eye { Vec3 at, right{1, 0, 0}, up{0, 1, 0}, ahead{0, 0, 1}; };
+
+toll::Loads loads();
+void change(const std::function<void(toll::Loads&)>& how);
+void slept(float minutes);
+void warnWith(const toll::Signs& signs);
+bool wiped();
 
 bool showing();
 void show(const Screen& screen, const Eye& eye, float clock);

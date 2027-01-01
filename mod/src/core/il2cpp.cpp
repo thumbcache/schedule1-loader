@@ -1,4 +1,5 @@
 #include "il2cpp.hpp"
+#include "hook_chain.hpp"
 #include "MinHook.h"
 #include <algorithm>
 #include <cstring>
@@ -242,7 +243,13 @@ bool setRef(Object* owner, const char* field, Object* value) {
 
 bool detour(void* target, void* replacement, void** original) {
     static bool started = MH_Initialize() == MH_OK;
-    return started && target && MH_CreateHook(target, replacement, original) == MH_OK && MH_EnableHook(target) == MH_OK;
+    static HookChain& chain = *new HookChain;
+    if (!started || !target) return false;
+    MH_STATUS made = MH_CreateHook(target, replacement, original);
+    if (made == MH_ERROR_ALREADY_CREATED) return chain.join(target, replacement, original);
+    if (made != MH_OK || MH_EnableHook(target) != MH_OK) return false;
+    chain.first(target, original);
+    return true;
 }
 
 bool growArray(Object* owner, const char* field, size_t count, size_t elementSize) {

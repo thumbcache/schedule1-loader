@@ -28,7 +28,7 @@ struct Shop {
 struct Donors { Object *solid = nullptr, *clear = nullptr; };
 
 static std::map<std::string, Made> made;
-static Shop shops[] = {{"gas_mart_west", GasMarts, nullptr, {}}, {"gas_mart_central", GasMarts, nullptr, {}}, {"boutique", Boutique, nullptr, {}}};
+static Shop shops[] = {{"gas_mart_west", GasMarts, nullptr, {}}, {"gas_mart_central", GasMarts, nullptr, {}}, {"boutique", Boutique, nullptr, {}}, {"handy_hanks", Hardware, nullptr, {}}, {"dans_hardware", Hardware, nullptr, {}}};
 static std::string chosen;
 static std::set<std::string> searched;
 static float sinceItems;
@@ -213,6 +213,7 @@ static void choose(const Frame& f) {
     Object* item = il::call(f.inventory, "get_EquippedItem");
     const Good* g = item ? goodOf(weapons::idOf(item)) : nullptr;
     if (!g) return;
+    if (g->glass == gearKind) return weapons::say("Keep it on you. Use it at the door, the shutter or the safe.");
     if (!g->tray()) return weapons::say("Keep it on you. Pouring needs it.");
     chosen = g->id;
     save();

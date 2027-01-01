@@ -73,6 +73,7 @@ World lookAround(const Frame& f, const Job& job) {
         owns = !vehicles("PlayerOwnedVehicles").empty();
     }
     w.rank = rank, w.ownsCar = owns;
+    w.people = peopleReady(), w.quarry = quarryNow(job);
     return w;
 }
 

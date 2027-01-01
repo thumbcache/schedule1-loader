@@ -1,4 +1,4 @@
-#include "glass_break.hpp"
+#include "boards_world.hpp"
 #include <cstring>
 
 namespace panes {
@@ -78,6 +78,12 @@ static bool adopt(Body& b, Object* t, int slot, bool moves, int count) {
     return true;
 }
 
+static std::string pathOf(const Ref& ref) {
+    std::string out;
+    for (auto& step : ref.path) out += (out.empty() ? "" : "/") + data().names[step.name];
+    return out;
+}
+
 Body* scenery(int group) {
     for (auto& b : all)
         if (b->group == group) return b->failed ? nullptr : b.get();
@@ -98,6 +104,7 @@ Body* scenery(int group) {
         s.pane = &pane;
         s.owner = place[pane.owner];
         s.flat = flatten(pane, {1, 1, 1});
+        describe(s, pathOf(g.refs[pane.owner]));
         b.failed |= s.owner < 0;
     }
     static int told = 0;
@@ -334,20 +341,22 @@ void fade(Object* material, int which, float alpha) {
     if (il::alive(material)) colour(material, p.r, p.g, p.b, p.a * alpha);
 }
 
-static Object* put(Object* parent, const Sheet& sheet, const std::vector<Object*>& materials) {
+Object* hang(Object* parent, const Sheet& sheet, const std::vector<Object*>& materials) {
     Object* mesh = meshOf(sheet);
     Object* made = mesh ? il::create(engineClass("GameObject")) : nullptr;
     bool ok = false, stay = false;
     if (made) il::call(made, ".ctor", {il::str("leet broken glass")}, "String", &ok);
     if (!ok) return nullptr;
     Object* t = transformOf(made);
-    il::call(t, "SetParent", {parent, &stay}, "Transform,Boolean");
-    Vec3 outer = vector(parent, "get_lossyScale", {1, 1, 1});
-    auto over = [](float v) { return 1 / (std::fabs(v) < 1e-5f ? 1.f : v); };
-    Vec3 scale{over(outer.x), over(outer.y), over(outer.z)};
-    il::call(t, "set_localScale", {&scale});
-    Pose pose = poseOf(parent);
-    il::call(t, "SetPositionAndRotation", {&pose.at, &pose.turn});
+    if (parent) {
+        il::call(t, "SetParent", {parent, &stay}, "Transform,Boolean");
+        Vec3 outer = vector(parent, "get_lossyScale", {1, 1, 1});
+        auto over = [](float v) { return 1 / (std::fabs(v) < 1e-5f ? 1.f : v); };
+        Vec3 scale{over(outer.x), over(outer.y), over(outer.z)};
+        il::call(t, "set_localScale", {&scale});
+        Pose pose = poseOf(parent);
+        il::call(t, "SetPositionAndRotation", {&pose.at, &pose.turn});
+    }
     Object* filter = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshFilter"))}, "Type");
     Object* renderer = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshRenderer"))}, "Type");
     Object* list = arrayOf(engineClass("Material"), materials.size(), materials.data(), materials.size() * sizeof(Object*));
@@ -398,17 +407,17 @@ static void dress(Body& b, int owner) {
     }
     sheet.faces = std::move(used);
     if (materials.empty()) return;
-    if (Object* made = put(parent, sheet, materials)) b.overlays.emplace_back().set(made);
+    if (Object* made = hang(parent, sheet, materials)) b.overlays.emplace_back().set(made);
 }
 
 void redraw(Body& b) {
     b.stale = false;
     bool broken = false;
-    for (auto& s : b.sites) broken |= s.state == Broken;
+    for (auto& s : b.sites) broken |= s.state >= Broken;
     if (!look(Clear)) return;
     clearOverlays(b);
     hide(b, broken);
-    for (int i = 0; i < (int)b.parts.size(); i++) dress(b, i);
+    for (int i = 0; i < (int)b.parts.size(); i++) dress(b, i), dressBoards(b, i);
 }
 
 void mend(Body& b) {
@@ -416,6 +425,41 @@ void mend(Body& b) {
     for (auto& s : b.sites) s.state = Whole, s.strain = 0, s.guessed = 0, s.holes.clear();
     clearOverlays(b);
     hide(b, false);
+}
+
+static const Site* siteOf(int group, int pane) {
+    for (auto& b : all)
+        if (b->group == group && group >= 0) return !b->failed && pane >= 0 && pane < (int)b->sites.size() ? &b->sites[pane] : nullptr;
+    return nullptr;
+}
+bool boarded(int group, int pane) {
+    const Site* s = siteOf(group, pane);
+    return s && boarded(*s);
+}
+bool holeOpen(int group, int pane) {
+    const Site* s = siteOf(group, pane);
+    return s && holeOpen(*s);
+}
+
+bool paneNear(Vec3 at, float reach, Seen& seen) {
+    auto& groups = data().groups;
+    bool found = false;
+    for (int i = 0; i < (int)groups.size(); i++) {
+        if (length(groups[i].centre - at) > groups[i].radius + reach + 2) continue;
+        Body* b = scenery(i);
+        for (int k = 0; b && k < (int)b->sites.size(); k++) {
+            const Site& s = b->sites[k];
+            if (!(s.pane->flags & Breakable) || s.kind == (uint8_t)boards::Kind::Thing) continue;
+            Pose pose = frameOf(*b, s.owner);
+            Vec3 inner = pose.in(at);
+            cut::P flat = s.flat.flatten(inner);
+            float away = length(s.flat.at(cut::inside(s.flat.rim, flat) ? flat : cut::nearestEdge(s.flat.rim, flat)) - inner);
+            if (away > reach) continue;
+            reach = away, found = true;
+            seen = {i, k, s.state, pose.out(s.flat.at(cut::middle(s.flat.rim))), turned(pose.turn, s.flat.n), b->parts[s.owner].moves};
+        }
+    }
+    return found;
 }
 
 void forget() {

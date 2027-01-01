@@ -3,8 +3,8 @@
 #include "use_pose.hpp"
 
 namespace use {
-enum Model { Joint, Ember, Lighter, Flame, Mirror, Powder, Straw, Blotter, Pill, Mushroom, Gummy, Brownie, Bottle, BottleCap, Can, CanTab, Tumbler, WineGlass, ShotGlass, Liquor, Pen, Vaporiser, GlassPipe, Fog, Led, Roll, Wrap, Strip, Slats, Straps, PillBottle, KitBox, Heap, Bag, Grains, Card, SecondLine, ModelCount };
-enum Sound { SoundLighter, SoundBurn, SoundCut, SoundSnort, SoundEat, SoundOpen, SoundSlurp, SoundCough, SoundSigh, SoundCount };
+enum Model { Joint, Ember, Lighter, Flame, Mirror, Powder, Straw, Blotter, Pill, Mushroom, Gummy, Brownie, Bottle, BottleCap, Can, CanTab, Tumbler, WineGlass, ShotGlass, Liquor, Pen, Vaporiser, GlassPipe, Fog, Led, Roll, Wrap, Strip, Slats, Straps, PillBottle, KitBox, Heap, Bag, Grains, Card, SecondLine, Bong, Stem, Column, Bubbles, Froth, Injector, InjectorCap, Heap1, Heap2, Heap3, Heap4, Dust, Crumbs, ModelCount };
+enum Sound { SoundLighter, SoundBurn, SoundCut, SoundSnort, SoundEat, SoundOpen, SoundSlurp, SoundCough, SoundSigh, SoundBubble, SoundCount };
 constexpr float viewSize = 0.25f, usualTangent = 0.8391f;
 V mouthFor(float tangent);
 
@@ -24,13 +24,14 @@ struct Scene {
     bool shown[2] = {false, false};
     Grip grip[2];
     V elbow[2];
-    Prop props[8];
+    static constexpr int most = 10;
+    Prop props[most];
     int count = 0;
     Liquid liquid;
     V view;
     V tip, mouth, end;
     float wisp = 0, exhale = 0, flame = 0, glow = 0, raise = 0;
-    void add(Model model, Place place, V stretch = {1, 1, 1}) { if (count < 8) props[count++] = {model, place, stretch}; }
+    void add(Model model, Place place, V stretch = {1, 1, 1}) { if (count < most) props[count++] = {model, place, stretch}; }
 };
 struct Cue { float at; Sound sound; };
 struct Clip {
@@ -38,6 +39,7 @@ struct Clip {
     Cue cues[8] = {};
     int cueCount = 0;
     float ready = 0;
+    bool steady = false;
 };
 struct Look {
     substances::Way way = substances::Way::Joint;
@@ -46,7 +48,9 @@ struct Look {
     V tint{0.75f, 0.42f, 0.08f};
     V mouth = mouthFor(usualTangent);
     std::string tray = "scrap";
+    int style = 0;
 };
+constexpr int looks = 3;
 
 enum class Taste { Beer, Wine, Spirit };
 struct Swig {

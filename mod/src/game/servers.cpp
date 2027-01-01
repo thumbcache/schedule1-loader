@@ -1,5 +1,6 @@
 #include "servers.hpp"
 #include "il2cpp.hpp"
+#include "party.hpp"
 #include "worlds.hpp"
 #include <algorithm>
 #include <atomic>
@@ -21,8 +22,9 @@ static std::atomic<int> current{-1};
 static std::atomic<bool> shown{false}, menuNow{false}, button{false};
 static std::atomic<int> phase{0};
 static std::atomic<float> canvas{0}, canvasHeight{1080};
-static int target = -1;
+static int target = -1, latest = -1;
 static DWORD since;
+static std::map<uint64_t, std::pair<const char*, DWORD>> leaving;
 
 static void say(const std::string& text) {
     logf("servers: %s", text.c_str());
@@ -48,6 +50,7 @@ static void save() {
 }
 
 void load() {
+    party::load();
     std::lock_guard g(lock);
     std::ifstream f(file());
     all.clear();
@@ -202,8 +205,8 @@ static void publish(const Server& s) {
     static std::string last;
     int players = il::value(il::callStatic(matchmaking(), "GetNumLobbyMembers", {&lobby}), 1);
     int allowed = il::value(il::callStatic(matchmaking(), "GetLobbyMemberLimit", {&lobby}), 0);
-    if (allowed != s.limit) {
-        int wanted = s.limit;
+    int wanted = party::openLimit(s.limit, players, party::everyoneHasMod());
+    if (allowed != wanted) {
         bool ok = il::value(il::callStatic(matchmaking(), "SetLobbyMemberLimit", {&lobby, &wanted}), false);
         static int told = -1;
         if (told != wanted) logf("servers: player limit %d to %d %s", allowed, wanted, ok ? "ok" : "failed");
@@ -293,13 +296,23 @@ void host(int index, bool ready) {
 void join(uint64_t lobby) {
     std::lock_guard g(lock);
     queue.push_back([lobby] {
-        Object* l = lobbyObject();
-        if (!l || phase) return;
-        if (flag(l, "get_IsInLobby")) il::call(l, "LeaveLobby");
-        bool ok = false;
-        il::call(il::get<Object*>(l, "_lobbyService", nullptr), "JoinLobby", {il::str(std::to_string(lobby))}, nullptr, &ok);
-        say(ok ? "Joining. The game loads once the host is in their world." : "Could not join that server.");
+        if (!phase) party::join(lobby);
     });
+}
+
+static void later(std::function<void()> action) {
+    std::lock_guard g(lock);
+    queue.push_back(std::move(action));
+}
+
+void cancelJoin() { later(party::cancel); }
+void retryJoin() { later(party::retry); }
+void dismissJoin() { later(party::dismiss); }
+
+void start() {
+    int count = (int)list().size(), pick = latest >= 0 && latest < count ? latest : count == 1 ? 0 : -1;
+    if (pick < 0) setOpen(true);
+    else host(pick);
 }
 
 static void stop(const std::string& why) {
@@ -316,8 +329,9 @@ static void advance() {
     Object* l = lobbyObject();
     if (!l) return stop("Steam is not ready yet.");
     bool inLobby = flag(l, "get_IsInLobby");
-    if (inLobby && !flag(l, "get_IsHost")) return stop("Leave your friend's lobby first.");
     if (phase == 1) {
+        if (inLobby && party::strangersLobby()) il::call(l, "LeaveLobby"), inLobby = false;
+        party::prepareHost();
         if (!inLobby) {
             say("Creating the lobby");
             il::call(l, "CreateLobby");
@@ -325,6 +339,7 @@ static void advance() {
         phase = 2;
         return;
     }
+    if (inLobby && !flag(l, "get_IsHost")) return stop("The lobby belongs to somebody else now. Try again.");
     if (!inLobby) {
         if (GetTickCount() - since > 15000) stop("Steam did not create a lobby. Check that Steam is online.");
         return;
@@ -345,7 +360,7 @@ static void advance() {
         }
     }
     if (!ok) return stop("The game refused to start that save.");
-    current = target;
+    current = latest = target;
     say("Starting " + s.name);
     phase = 0;
     shown = false;
@@ -379,10 +394,16 @@ static void scanFriends() {
         if ((info.game & 0xFFFFFF) != 3164500 || !info.lobby) continue;
         if (std::any_of(next.begin(), next.end(), [&](auto& f) { return f.lobby == info.lobby; })) continue;
         il::callStatic(matchmaking(), "RequestLobbyData", {&info.lobby});
-        Found f{info.lobby, name, lobbyData(info.lobby, "leet.server"), lobbyData(info.lobby, "leet.rules"), std::atoi(lobbyData(info.lobby, "leet.count").c_str()), std::max(4, std::atoi(lobbyData(info.lobby, "leet.limit").c_str()))};
+        Found f{info.lobby, name, lobbyData(info.lobby, "leet.server"), lobbyData(info.lobby, "leet.rules"), std::atoi(lobbyData(info.lobby, "leet.count").c_str()), std::max(4, std::atoi(lobbyData(info.lobby, "leet.limit").c_str())), "", "", false};
         if (f.name.empty()) f.name = name + "'s game";
+        f.mod = party::cardNote(info.lobby, name);
+        f.players = std::max(f.players, il::value(il::callStatic(matchmaking(), "GetNumLobbyMembers", {&info.lobby}), 0));
+        if (int seats = il::value(il::callStatic(matchmaking(), "GetLobbyMemberLimit", {&info.lobby}), 0); seats > 0) f.limit = seats;
+        auto room = party::roomOf(lobbyData(info.lobby, "lobbyState"), f.players, f.limit);
+        f.room = room.text, f.full = room.full;
         next.push_back(f);
     }
+    std::stable_sort(next.begin(), next.end(), [](auto& a, auto& b) { return a.full < b.full; });
     std::sort(names.begin(), names.end(), [](auto& a, auto& b) { return a.name < b.name; });
     std::lock_guard g(lock);
     people = std::move(names);
@@ -501,39 +522,6 @@ void invite() {
     });
 }
 
-void menuTick() {
-    static DWORD last, listed;
-    static bool refreshed;
-    if (GetTickCount() - last < 200) return;
-    last = GetTickCount();
-    Object* l = loader();
-    bool now = l && !flag(l, "get_IsGameLoaded") && !flag(l, "get_IsLoading");
-    if (!now) {
-        menuNow = false;
-        shown = false;
-        refreshed = false;
-        return;
-    }
-    if (!menuNow) current = -1;
-    menuNow = true;
-    widenLobby();
-    placeButton();
-    std::vector<std::function<void()>> actions;
-    {
-        std::lock_guard g(lock);
-        actions.swap(queue);
-    }
-    for (auto& a : actions) a();
-    advance();
-    if (!shown) refreshed = false;
-    else if (!refreshed || GetTickCount() - listed > 4000) {
-        if (!refreshed) scanSaves();
-        refreshed = true;
-        listed = GetTickCount();
-        scanFriends();
-    }
-}
-
 static std::vector<Object*> players() {
     Object* items = nullptr;
     il::getStatic(il::cls("ScheduleOne.PlayerScripts", "Player"), "PlayerList", &items);
@@ -551,12 +539,69 @@ static void removePlayer(Object* player, const char* why) {
     logf("servers: removed a player (%s)", why);
 }
 
-void kick(uint64_t id) {
+static void dismissPlayer(uint64_t id, party::Why why, const char* text) {
+    if (il::value(il::callStatic(il::cls("FishNet", "InstanceFinder"), "get_IsServer"), false) || menuNow) party::tell(id, why);
     std::lock_guard g(lock);
-    queue.push_back([id] {
+    leaving[id] = {text, GetTickCount()};
+}
+
+static void sendAway() {
+    std::vector<std::pair<uint64_t, const char*>> out;
+    {
+        std::lock_guard g(lock);
+        for (auto it = leaving.begin(); it != leaving.end();) {
+            if (GetTickCount() - it->second.second < 1500) { ++it; continue; }
+            out.push_back({it->first, it->second.first});
+            it = leaving.erase(it);
+        }
+    }
+    for (auto& [id, text] : out)
         for (Object* p : players())
-            if (il::text(il::call(p, "get_PlayerCode")) == std::to_string(id)) removePlayer(p, "Kicked by the host");
-    });
+            if (il::text(il::call(p, "get_PlayerCode")) == std::to_string(id)) removePlayer(p, text);
+}
+
+static void drain() {
+    std::vector<std::function<void()>> actions;
+    {
+        std::lock_guard g(lock);
+        actions.swap(queue);
+    }
+    for (auto& a : actions) a();
+}
+
+void menuTick() {
+    static DWORD last, listed;
+    static bool refreshed;
+    party::tick(false, false);
+    if (GetTickCount() - last < 200) return;
+    last = GetTickCount();
+    Object* l = loader();
+    bool now = l && !flag(l, "get_IsGameLoaded") && !flag(l, "get_IsLoading");
+    if (!now) {
+        menuNow = false;
+        shown = false;
+        refreshed = false;
+        drain();
+        return;
+    }
+    if (!menuNow) current = -1;
+    menuNow = true;
+    widenLobby();
+    placeButton();
+    drain();
+    sendAway();
+    advance();
+    if (!shown) refreshed = false;
+    else if (!refreshed || GetTickCount() - listed > 4000) {
+        if (!refreshed) scanSaves();
+        refreshed = true;
+        listed = GetTickCount();
+        scanFriends();
+    }
+}
+
+void kick(uint64_t id) {
+    later([id] { dismissPlayer(id, party::Why::Kicked, "Kicked by the host"); });
 }
 
 void ban(uint64_t id, const std::string& name) {
@@ -565,7 +610,7 @@ void ban(uint64_t id, const std::string& name) {
         s.allowed.erase(id);
         update(current, s);
     }
-    kick(id);
+    later([id] { dismissPlayer(id, party::Why::Banned, "Banned from this server"); });
 }
 
 using ImpactFn = void (*)(Object*, Object*, Method*);
@@ -583,21 +628,18 @@ static void onImpact(Object* self, Object* impact, Method* m) {
 
 void worldTick(void* local, bool hosting) {
     static DWORD last, entered;
+    party::tick(true, hosting);
+    drain();
     if (!hosting) {
         shield = false;
         return;
     }
-    std::vector<std::function<void()>> actions;
-    {
-        std::lock_guard g(lock);
-        actions.swap(queue);
-    }
-    for (auto& a : actions) a();
     static int known = -1;
     if (known != current) known = current, entered = GetTickCount();
     Server s;
     if (GetTickCount() - last < 1000) return;
     last = GetTickCount();
+    sendAway();
     bool serving = pick(current, s);
     if (!worlds::rulesOf(worlds::active(), s) && !serving) {
         shield = false;
@@ -614,8 +656,9 @@ void worldTick(void* local, bool hosting) {
         std::string code = il::text(il::call(p, "get_PlayerCode"));
         uint64_t id = std::strtoull(code.c_str(), nullptr, 10);
         if (!id) continue;
-        if (s.banned.count(id)) removePlayer(p, "Banned from this server");
-        else if (s.whitelist && !s.allowed.count(id)) removePlayer(p, "Not on the whitelist");
+        if (leaving.count(id)) continue;
+        if (s.banned.count(id)) dismissPlayer(id, party::Why::Banned, "Banned from this server");
+        else if (s.whitelist && !s.allowed.count(id)) dismissPlayer(id, party::Why::Whitelist, "Not on the whitelist");
     }
     if (s.police != 1)
         if (Object* law = il::singleton(il::cls("ScheduleOne.Law", "LawController"))) {
@@ -651,7 +694,7 @@ void demo() {
     std::lock_guard g(lock);
     saves = {{true, "Hyland Farms", 48200, {}}, {true, "Test world", 900, {}}, {true, "Night Shift", 12500, {}}, {}, {}};
     people = {{11, "Avery"}, {12, "Jordan"}, {13, "Mason"}, {14, "Quinn"}, {15, "Riley"}, {16, "Sam"}};
-    lobbies = {{1, "Mason", "Mason's block", "No friendly fire, 2.0x time", 5, 8}, {2, "Riley", "Riley's game", "", 0}};
+    lobbies = {{1, "Mason", "Mason's block", "No friendly fire, 2.0x time", 5, 8, "", "5/8   Playing"}, {2, "Riley", "Riley's game", "", 1, 4, "Mod version 9", "1/4   In the menu"}, {3, "Quinn", "Quinn's game", "", 4, 4, "", "4/4   Full", true}};
     Server a;
     a.name = "Friday night", a.whitelist = true, a.time = 2, a.hurt = false;
     a.allowed = {{13, "Mason"}, {15, "Riley"}};

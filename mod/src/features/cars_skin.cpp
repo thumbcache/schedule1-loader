@@ -1,4 +1,5 @@
 #include "cars.hpp"
+#include "car_seats.hpp"
 #include "models.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,10 +14,13 @@ struct Shape { il::Held collider, mesh; };
 struct Hub { il::Held model, wheel, distant, caliper; float side = 1, drop = 0; };
 struct Reference { const char* field; il::Held was; };
 struct Number { const char* field; float was; };
+struct Look { il::Held renderer; int index; std::string material; bool wheel; };
 
 struct Skin {
     const Design* design = nullptr;
-    il::Held vehicle, body, colour, lights;
+    il::Held vehicle, body, colour, lights, rim;
+    seats::Rim steering;
+    float steer = 0;
     std::vector<il::Held> hidden, made, kept, shell;
     std::vector<il::Held> level, wheelNear, wheelFar;
     std::vector<Hub> hubs;
@@ -24,13 +28,15 @@ struct Skin {
     std::vector<Shape> shapes;
     std::vector<Reference> vehicleRefs, lightRefs, colourRefs;
     std::vector<Number> numbers;
+    std::vector<Look> looks;
     float mass = 0, raised = 0;
     int shown = -1;
     ~Skin() {
         auto drop = [](il::Held& h) { h.set(nullptr); };
-        for (auto* one : {&vehicle, &body, &colour, &lights}) drop(*one);
+        for (auto* one : {&vehicle, &body, &colour, &lights, &rim}) drop(*one);
         for (auto* many : {&hidden, &made, &kept, &shell, &level, &wheelNear, &wheelFar})
             for (auto& h : *many) drop(h);
+        for (auto& l : looks) drop(l.renderer);
         for (auto& m : moved) drop(m.transform);
         for (auto& s : shapes) drop(s.collider), drop(s.mesh);
         for (auto& h : hubs) drop(h.model), drop(h.wheel), drop(h.distant), drop(h.caliper);
@@ -81,6 +87,29 @@ static void collect(Object* t, std::vector<Object*>& renderers, int depth) {
     if (name.find("TrunkGrid") == 0 || name == "Items" || name == "ItemContainer" || name == "Projector" || component(t, engineClass("Light"))) return;
     if (Object* r = component(t, engineClass("MeshRenderer"))) renderers.push_back(r);
     for (Object* child : children(t)) collect(child, renderers, depth + 1);
+}
+
+std::vector<Surface> surfaces(Object* vehicle, const Skin* skin) {
+    std::vector<Surface> out;
+    if (skin) {
+        for (auto& l : skin->looks)
+            if (usable(l.renderer.object)) out.push_back({l.renderer.object, l.index, l.material, l.wheel});
+        return out;
+    }
+    auto add = [&](Object* root, bool wheel) {
+        std::vector<Object*> found;
+        if (usable(root)) collect(root, found, 0);
+        for (Object* r : found) {
+            if (std::any_of(out.begin(), out.end(), [&](auto& s) { return s.renderer == r; })) continue;
+            auto materials = il::array(il::call(r, "get_sharedMaterials"));
+            for (int i = 0; i < (int)materials.size(); i++)
+                if (usable(materials[i])) out.push_back({r, i, nameOf(materials[i]), wheel});
+        }
+    };
+    for (Object* wheel : il::list(il::get<Object*>(vehicle, "<Wheels>k__BackingField", nullptr)))
+        if (usable(wheel)) add(il::get<Object*>(wheel, "wheelModel", nullptr), true);
+    add(transformOf(il::get<Object*>(vehicle, "vehicleModel", nullptr)), false);
+    return out;
 }
 
 Object* prefab(const Design& design) {
@@ -150,6 +179,48 @@ bool prepare(const Design& design) {
     return true;
 }
 
+Frame4 frameOf(const Design& design) {
+    static const std::map<std::string, Frame4> known = {{"cheetah", {-0.33f, 0.095f, 2.79f, 0.37f}}, {"shitbox", {-0.29f, 0.11f, 2.308f, 0.34f}}, {"hounddog", {-0.35f, 0.098f, 2.97f, 0.375f}}, {"bruiser", {-0.453f, 0.243f, 2.924f, 0.40f}}, {"dinkler", {-0.365f, 0.264f, 3.766f, 0.44f}}};
+    auto it = known.find(design.base);
+    return it == known.end() ? Frame4{-0.33f, 0.095f, 2.79f, 0.37f} : it->second;
+}
+
+bool stand(const Design& design, Object* root, const float* paint, std::vector<Shown>& out) {
+    Object* donor = paintDonor(design);
+    if (!usable(root) || !ready(design, donor)) return false;
+    Frame4 f = frameOf(design);
+    auto add = [&](const Part& p, Vec3 at, Quat turn, int level) {
+        std::vector<Object*> materials;
+        for (auto& name : p.materials) {
+            const float* look = nullptr;
+            for (auto& one : parts(design))
+                if (one.kind == "look" && one.target == name) look = one.look;
+            materials.push_back(name == "paint" && look ? models::material(donor, "", paint[0], paint[1], paint[2], look[3], look[4]) : materialFor(donor, name, design));
+        }
+        Object* made = models::attach(root, "leet " + p.kind, models::mesh(p.file), materials, 0);
+        if (!usable(made)) return;
+        Object* t = transformOf(made);
+        il::call(t, "set_localPosition", {&at}), il::call(t, "set_localRotation", {&turn});
+        out.push_back({component(t, engineClass("MeshRenderer")), level});
+    };
+    int body = 0;
+    for (auto& p : parts(design)) {
+        if (p.kind == "body") add(p, {}, {0, 0, 0, 1}, body++);
+        if (p.kind == "head" || p.kind == "brake" || p.kind == "reverse") add(p, {}, {0, 0, 0, 1}, -1);
+        if (p.kind == "rim") {
+            float half = (float)std::atof(p.target.c_str()) * 0.0087266f;
+            add(p, {p.point.x, p.point.y, p.point.z}, {std::sin(half), 0, 0, std::cos(half)}, 0);
+        }
+        bool front = p.kind.rfind("front_", 0) == 0;
+        if (!front && p.kind.rfind("rear_", 0)) continue;
+        bool distant = p.kind.find("far") != std::string::npos;
+        float z = f.middle + (front ? f.base : -f.base) / 2;
+        add(p, {p.point.x, f.axle - p.point.y, z}, {0, 0, 0, 1}, distant ? 3 : 0);
+        add(p, {-p.point.x, f.axle - p.point.y, z}, {0, 1, 0, 0}, distant ? 3 : 0);
+    }
+    return true;
+}
+
 struct Builder {
     Skin& s;
     Object *vehicle, *root, *model, *donor;
@@ -183,6 +254,11 @@ struct Builder {
         Object* renderer = component(t, engineClass("MeshRenderer"));
         auto paint = std::find(p.materials.begin(), p.materials.end(), "paint");
         if (paint != p.materials.end()) painted.push_back({renderer, int(paint - p.materials.begin())});
+        bool wheel = p.kind.rfind("front_", 0) == 0 || p.kind.rfind("rear_", 0) == 0;
+        for (int i = 0; i < (int)p.materials.size(); i++) {
+            s.looks.push_back({{}, i, p.materials[i], wheel});
+            s.looks.back().renderer.set(renderer);
+        }
         return t;
     }
 
@@ -239,6 +315,12 @@ struct Builder {
                 Object* t = shell(p);
                 Object* r = t ? component(t, engineClass("MeshRenderer")) : nullptr;
                 if (r) lamps[p.kind == "head" ? 0 : p.kind == "brake" ? 1 : 2].push_back(r);
+            } else if (p.kind == "rim") {
+                Object* t = attach(p, model);
+                if (!t) continue;
+                s.rim.set(t);
+                s.steering.at = {p.point.x, p.point.y, p.point.z}, s.steering.tilt = (float)std::atof(p.target.c_str());
+                s.wheelNear.emplace_back().set(component(t, engineClass("MeshRenderer")));
             } else if (p.kind == "hull") {
                 Object* t = il::call(root, "Find", {il::str(p.target)});
                 Object* c = usable(t) ? component(t, engineClass("MeshCollider")) : nullptr;
@@ -431,6 +513,15 @@ static void turnWheel(Hub& h, Vec3 at, Quat facing) {
     place(h.caliper.object, to, times(times(facing, {0, std::sin(yaw), 0, std::cos(yaw)}), flip));
 }
 
+static void steer(Skin& s, Vec3 at, Quat facing) {
+    if (!usable(s.rim.object)) return;
+    float wanted = il::get<float>(s.vehicle.object, "<CurrentSteerAngle>k__BackingField", 0.f) * seats::steering;
+    s.steer += (wanted - s.steer) * 0.18f;
+    seats::Q q = s.steering.facing(s.steer);
+    Vec3 middle{s.steering.at.x, s.steering.at.y + s.raised, s.steering.at.z};
+    place(s.rim.object, at + turned(facing, middle), times(facing, {q.x, q.y, q.z, q.w}));
+}
+
 static void settle(Skin& s, float height, Vec3 at, Quat facing) {
     if (std::abs(height - s.raised) < 0.001f) return;
     s.raised = height;
@@ -457,6 +548,7 @@ void follow(Skin& s) {
     Quat facing = rotation(root);
     settle(s, s.design->lift + trim / 100, at, facing);
     for (auto& h : s.hubs) turnWheel(h, at, facing);
+    if (want == 0) steer(s, at, facing);
 }
 
 void label(Skin& s) {
@@ -499,4 +591,6 @@ void undress(Skin& s) {
 
 const Design* designOf(const Skin& s) { return s.design; }
 Object* vehicleOf(const Skin& s) { return s.vehicle.object; }
+float raisedOf(const Skin& s) { return s.raised; }
+float steerOf(const Skin& s) { return s.steer; }
 }

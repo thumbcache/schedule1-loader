@@ -17,7 +17,7 @@ static constexpr const char* key = "leet.moves";
 static std::filesystem::path file() { return gameDir() + L"leet-movement.ini"; }
 
 template <class F> static void entries(F&& each) {
-    each("slide", opt.slide), each("climb_over", opt.climb), each("hands_on_ladders", opt.hands), each("camera_tilt", opt.tilt);
+    each("own_steps", opt.gaits), each("slide", opt.slide), each("climb_over", opt.climb), each("hands_on_ladders", opt.hands), each("camera_tilt", opt.tilt);
     each("tackle", opt.tackle), each("tackle_chance", opt.chance);
 }
 
@@ -98,7 +98,8 @@ void drawRules() {
 }
 
 void drawSettings() {
-    bool changed = tick("Slide when you crouch while sprinting", opt.slide);
+    bool changed = tick("Several ways of walking, running and jumping", opt.gaits);
+    changed |= tick("Slide when you crouch while sprinting", opt.slide);
     changed |= tick("Climb over low walls and ledges", opt.climb);
     changed |= tick("Put both hands on ladders", opt.hands);
     changed |= percent("Camera tilt while moving", opt.tilt, 0);

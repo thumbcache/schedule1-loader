@@ -379,6 +379,7 @@ std::string encode(const Stored& s) {
     for (auto& [index, json] : s.items) out += "item " + std::to_string(index) + " " + escape(json) + "\n";
     for (auto& [id, left] : s.queue) out += "queue " + std::to_string(left) + " " + escape(id) + "\n";
     for (auto& drop : s.drops) out += "drop " + escape(drop) + "\n";
+    if (!s.ages.empty()) out += "ages " + escape(s.ages) + "\n";
     char end[40];
     snprintf(end, sizeof end, "end %016llx\n", checksum(out));
     return out + end;
@@ -400,6 +401,7 @@ std::optional<Stored> decode(const std::string& text) {
         if (word == "hotbar") s.hotbar = unescape(rest);
         if (word == "when") s.when = unescape(rest);
         if (word == "drop") s.drops.push_back(unescape(rest));
+        if (word == "ages") s.ages = unescape(rest);
         if (word != "item" && word != "queue") continue;
         size_t next = rest.find(' ');
         if (next == std::string::npos) continue;
@@ -462,7 +464,7 @@ std::optional<Drop> decodeDrop(const std::string& text) {
 }
 
 std::string encodeAsk(const Ask& a) {
-    return std::to_string(a.seq) + (a.take ? " take " + std::to_string(a.drop.id) : " put " + encodeDrop(a.drop));
+    return std::to_string(a.seq) + (a.take ? " take " + std::to_string(a.drop.id) : (a.drop.kept ? " spill " : " put ") + encodeDrop(a.drop));
 }
 
 std::optional<Ask> decodeAsk(const std::string& text) {
@@ -472,9 +474,10 @@ std::optional<Ask> decodeAsk(const std::string& text) {
     if (!(s >> a.seq >> verb)) return {};
     a.take = verb == "take";
     if (a.take) return s >> a.drop.id ? std::optional(a) : std::nullopt;
-    auto drop = verb == "put" ? decodeDrop(restOf(s)) : std::nullopt;
+    auto drop = verb == "put" || verb == "spill" ? decodeDrop(restOf(s)) : std::nullopt;
     if (!drop) return {};
     a.drop = *drop;
+    a.drop.kept = verb == "spill";
     return a;
 }
 

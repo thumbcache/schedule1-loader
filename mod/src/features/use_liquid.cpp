@@ -6,6 +6,7 @@ struct Inside { float floor, top, low, high; };
 static Inside insideOf(Model vessel) {
     switch (vessel) {
     case WineGlass: return {0.0960f, 0.1880f, 0.012f, 0.0325f};
+    case Bong: return {0.0045f, 0.0850f, 0.0390f, 0.0215f};
     case ShotGlass: return {0.0120f, 0.0570f, 0.0168f, 0.0222f};
     case Bottle: return {0.0060f, 0.1900f, 0.0285f, 0.0285f};
     case Liquor: return {0.0060f, 0.1950f, 0.0372f, 0.0372f};

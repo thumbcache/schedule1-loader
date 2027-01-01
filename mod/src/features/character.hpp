@@ -62,6 +62,7 @@ bool saveExtras(const std::string& key, const Extras& e);
 
 Look readLook(Object* appearance, const Extras& extras);
 Object* writeLook(Object* appearance, const Look& look);
+bool ownLook(Object* player, Look& out);
 void applyBody(Object* avatar, const Extras& extras, bool firstPerson = false);
 void forgetBodies();
 

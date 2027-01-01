@@ -283,7 +283,7 @@ inline std::vector<Shape> teeth(const Shape& rim, P hit, uint32_t seed, Make mak
     Dice dice(seed ^ 0x5bd1e995u);
     hit = settle(rim, hit);
     std::vector<Shape> out, parts = convex(rim);
-    float room = roomOf(rim), most = std::clamp(room * 0.36f, 0.02f, 0.42f);
+    float room = roomOf(rim), most = std::clamp(room * 0.2f, 0.018f, 0.18f);
     if (make == Make::Tempered) most = std::min(room * 0.1f, 0.05f);
     Walk walk(rim);
     float step = std::max(most, walk.whole() / 60), start = 0;

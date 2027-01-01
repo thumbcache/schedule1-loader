@@ -5,6 +5,8 @@
 #include "quality.hpp"
 #include "servers.hpp"
 #include "ui.hpp"
+#include "style.hpp"
+#include "hud_line.hpp"
 #include "hook.hpp"
 #include "il2cpp.hpp"
 #include "module.hpp"
@@ -25,6 +27,8 @@
 Settings cfg;
 
 namespace game {
+bool focusing(Object* camera) { return il::get<float>(camera, "focusMouseX", 0) != 0 || il::get<float>(camera, "focusMouseY", 0) != 0; }
+
 static std::mutex lock;
 static Status current;
 static std::atomic<bool> video{false}, allowed{false};
@@ -129,6 +133,37 @@ static void readStatus(Object* player) {
     current = s;
 }
 
+static void lookAtHud(float seconds) {
+    static float next;
+    if (seconds < next) return;
+    next = seconds + 0.25f;
+    auto yes = [](Object* o, const char* name) { return il::alive(o) && il::value(il::call(o, name), false); };
+    auto part = [](Object* o, const char* field) { return il::alive(o) ? il::get<Object*>(o, field, nullptr) : nullptr; };
+    auto shown = [&](Object* o, const char* field) { return yes(part(o, field), "get_activeInHierarchy"); };
+    auto clear = [&](Object* o, const char* field) {
+        Object* group = part(o, field);
+        return il::alive(group) && il::value(il::call(group, "get_alpha"), 1.f) < 0.02f;
+    };
+    Object* hud = il::singleton(il::cls("ScheduleOne.UI", "HUD"));
+    if (!hud) return ui::gameHud(layout::Unknown);
+    Object* compass = il::singleton(il::cls("ScheduleOne.UI.Compass", "CompassManager"));
+    Object* crime = part(hud, "CrimeStatusUI");
+    unsigned bits = 0;
+    bool lines = shown(compass, "_sleepHint") || shown(compass, "_curfewSoonWarning") || shown(compass, "_curfewActiveWarning");
+    if (yes(hud, "get_IsTopScreenTextActive") || hudline::any() || (lines && !clear(compass, "_messagesCanvasGroup"))) bits |= layout::Alerts;
+    bool wanted = shown(crime, "BodysearchLabel");
+    for (auto name : {"InvestigatingMask", "UnderArrestMask", "WantedMask", "WantedDeadMask"}) {
+        Object* mask = part(crime, name);
+        wanted = wanted || (il::alive(mask) && yes(il::call(mask, "get_gameObject"), "get_activeInHierarchy"));
+    }
+    if (wanted && !clear(crime, "CrimeStatusGroup")) bits |= layout::Wanted;
+    if (shown(crime, "ArrestProgressContainer")) bits |= layout::Cuffing;
+    for (auto name : {"DealCompletionPopup", "NewCustomerPopup"})
+        if (yes(il::singleton(il::cls("ScheduleOne.UI", name)), "get_IsPlaying")) bits |= layout::Popup;
+    if (yes(il::singleton(il::cls("ScheduleOne.UI", "DialogueCanvas")), "get_IsOpen")) bits |= layout::Talking;
+    ui::gameHud(bits);
+}
+
 static void step() {
     static LARGE_INTEGER frequency, last;
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
@@ -169,6 +204,8 @@ static void step() {
     Object* gun = inventory ? il::call(inventory, "get_Equippable") : nullptr;
     if (!il::alive(gun) || !il::isA(gun, cGun())) gun = nullptr;
     Frame frame{player, cameraObject, move, inventory, gun, dt, seconds, allowed, hook::focused(), video || modules::covers(), paused};
+    lookAtHud(seconds);
+    hudline::tick();
     for (auto* m : modules::all()) {
         if (fresh && m->enter) m->enter(frame);
         if (m->tick) m->tick(frame);

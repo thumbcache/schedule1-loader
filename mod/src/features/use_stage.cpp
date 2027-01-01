@@ -262,8 +262,12 @@ static void learn() {
         learnSound(SoundOpen, objectOf(il::get<Object*>(can, "OpenSound", nullptr)));
         learnSound(SoundSlurp, objectOf(il::get<Object*>(can, "SlurpSound", nullptr)));
     }
+    for (Object* flask : loaded("ScheduleOne.StationFramework", "BoilingFlask")) {
+        Object* boil = il::alive(flask) ? objectOf(il::get<Object*>(flask, "BoilSound", nullptr)) : nullptr;
+        if (boil && boil != objectOf(flask)) learnSound(SoundBubble, boil), library.volume[SoundBubble] = 0.9f;
+    }
     int sounds = 0;
-    for (auto& s : library.sounds) sounds += s.object != nullptr;
+    for (int i = 0; i < SoundCough; i++) sounds += library.sounds[i].object != nullptr;
     library.ready = library.donor.object && library.exhale.object && library.wisp.object && sounds == SoundCough;
     if (library.ready || library.tries == 5) logf("use: library %s, material %d, smoke %d, sounds %d of %d", library.ready ? "ok" : "partial", library.donor.object != nullptr, library.exhale.object && library.wisp.object, sounds, (int)SoundCough);
 }
@@ -297,11 +301,18 @@ static void clearFinish(Object* material, const Finish& f, int queue) {
     il::call(material, "SetShaderPassEnabled", {il::str("ShadowCaster"), &off});
 }
 
+static void dull(Object* material) {
+    float none = 0;
+    for (const char* name : {"_SpecularHighlights", "_EnvironmentReflections"}) il::call(material, "SetFloat", {il::str(name), &none}, "String,Single");
+    for (const char* word : {"_SPECULARHIGHLIGHTS_OFF", "_ENVIRONMENTREFLECTIONS_OFF"}) il::call(material, "EnableKeyword", {il::str(word)}, "String");
+}
+
 static Object* materialOf(const Finish& f, int queue = 3000) {
     if (!il::alive(library.donor.object)) return nullptr;
     Object* made = models::material(library.donor.object, f.image, f.color.x, f.color.y, f.color.z, f.metal, f.gloss + 0.0005f * (f.alpha < 0.99f) + 0.001f * (f.light > 0));
     if (!made) return nullptr;
     if (f.alpha < 0.99f) clearFinish(made, f, queue);
+    if (f.gloss <= 0) dull(made);
     if (f.light > 0) {
         colour(made, "_EmissionColor", f.color * (2.2f * f.light), 1);
         il::call(made, "EnableKeyword", {il::str("_EMISSION")}, "String");
@@ -511,10 +522,11 @@ void sound(Sound which) {
     if (which == SoundCough) return voice::cough(lens.lens.object);
     if (which == SoundSigh) return voice::sigh(lens.lens.object);
     Object* source = library.sounds[which].object;
-    Object* parent = arms.taken ? il::call(arms.body.object, "get_parent") : nullptr;
+    bool loops = which == SoundBubble;
+    Object* parent = loops ? transformOf(set.root.object) : arms.taken ? il::call(arms.body.object, "get_parent") : nullptr;
     Object* made = cloneInto(source, parent);
     if (!made) return;
-    float later = 8;
+    float later = loops ? 2.5f : 8;
     if (Object* player = playerOf(made)) {
         il::call(player, "set_VolumeMultiplier", {&library.volume[which]});
         il::call(player, "Play");

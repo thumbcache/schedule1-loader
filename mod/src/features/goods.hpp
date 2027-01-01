@@ -5,7 +5,8 @@
 struct Object;
 
 namespace goods {
-enum Shops { GasMarts = 1, Boutique = 2 };
+enum Shops { GasMarts = 1, Boutique = 2, Hardware = 4 };
+constexpr int gearKind = 100;
 struct Coat { std::string image; float r, g, b, metal, gloss; bool clear = false; };
 struct Good {
     const char *id, *key, *name, *about, *mesh, *icon;

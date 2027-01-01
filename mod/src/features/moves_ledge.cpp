@@ -11,7 +11,7 @@ static bool forbidden(V from, V way, const Hit& any, float length) {
     return !wall.any || wall.distance > any.distance + 0.04f;
 }
 
-static bool inClosedProperty(V start, V end) {
+bool inClosedProperty(V start, V end) {
     static Class* c = il::cls("ScheduleOne.Property", "Property");
     Object* all = nullptr;
     if (!c || !il::getStatic(c, "UnownedProperties", &all)) return true;
@@ -39,7 +39,7 @@ static bool scanFront(V feet, V way, float radius, Front& f) {
     return false;
 }
 
-static bool roomAt(V feet, float tall, float radius) {
+bool roomAt(V feet, float tall, float radius) {
     return camera::roomFor(feet + V{0, radius + 0.04f, 0}, feet + V{0, tall - radius, 0}, radius - 0.03f);
 }
 

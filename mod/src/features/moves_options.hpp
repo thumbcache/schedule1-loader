@@ -3,6 +3,7 @@
 
 namespace moves {
 struct Options {
+    std::atomic<bool> gaits{true};
     std::atomic<bool> slide{true}, climb{true}, hands{true}, tackle{true};
     std::atomic<float> tilt{1}, chance{0.6f};
 };

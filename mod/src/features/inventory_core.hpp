@@ -68,6 +68,7 @@ struct Stored {
     std::vector<std::pair<int, std::string>> items;
     std::vector<std::pair<std::string, int>> queue;
     std::vector<std::string> drops{};
+    std::string ages{};
 };
 std::string encode(const Stored& stored);
 std::optional<Stored> decode(const std::string& text);
@@ -80,6 +81,8 @@ struct Drop {
     unsigned id = 0;
     float at[3] = {}, yaw = 0, speed[3] = {};
     std::string item;
+    float age = 0, notice = 0;
+    bool kept = false;
 };
 std::string encodeDrop(const Drop& drop);
 std::optional<Drop> decodeDrop(const std::string& text);

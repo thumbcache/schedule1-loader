@@ -10,7 +10,7 @@
 #include <fstream>
 
 namespace weapons {
-static const char* const version = "guns3+clothes1+drinks1+drugs1+attach2+meds1+goods2";
+static const char* const version = "guns3+clothes1+drinks1+drugs1+attach3+meds1+goods2";
 static std::atomic<bool> on{true}, replaceAsked{false};
 static std::mutex lock;
 static std::string noteText, whyText;
@@ -80,6 +80,7 @@ static std::string mismatch() {
 }
 
 bool contentOpen() { return selling; }
+bool readyForFriends() { return (settled && !matched) || mismatch().empty(); }
 
 bool allow(const std::string& id) {
     if (!donorOf(id)) return true;
@@ -143,7 +144,7 @@ static void tick(const Frame& f) {
 }
 
 static void leave() {
-    selling = false;
+    selling = settled = false;
     forgetGun();
     forgetShop();
     savesLeave();

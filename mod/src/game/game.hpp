@@ -1,4 +1,5 @@
 #pragma once
+#include "il2cpp.hpp"
 #include "common.hpp"
 #include <atomic>
 #include <functional>
@@ -61,6 +62,7 @@ struct Status {
 };
 
 namespace game {
+bool focusing(Object* camera);
 void load();
 void tick();
 void setVideoOpen(bool open);

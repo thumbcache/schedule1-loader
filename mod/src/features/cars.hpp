@@ -31,6 +31,7 @@ struct Skin;
 extern const std::vector<Design> designs;
 extern std::atomic<float> trim;
 void listFor(std::vector<Vehicle>& out);
+bool offered(bool host);
 const Design* find(const std::string& id);
 const Design* byLetter(char letter);
 char letterOf(const Design* design);
@@ -39,12 +40,24 @@ const std::vector<Part>& parts(const Design& design);
 Object* prefab(const Design& design);
 std::shared_ptr<Skin> wear(Object* vehicle, const Design& design);
 bool prepare(const Design& design);
+struct Frame4 { float axle, middle, base, radius; };
+Frame4 frameOf(const Design& design);
 void follow(Skin& skin);
 void label(Skin& skin);
 void undress(Skin& skin);
 const Design* designOf(const Skin& skin);
 Object* vehicleOf(const Skin& skin);
+float raisedOf(const Skin& skin);
+float steerOf(const Skin& skin);
 std::string styleOf(Object* vehicle);
+const Skin* skinOf(Object* vehicle);
+
+struct Surface { Object* renderer; int index; std::string material; bool wheel; };
+std::vector<Surface> surfaces(Object* vehicle, const Skin* skin);
+std::vector<Surface> surfacesOf(Object* vehicle);
+
+struct Shown { Object* renderer; int level; };
+bool stand(const Design& design, Object* root, const float* paint, std::vector<Shown>& out);
 
 Object* transformOf(Object* component);
 Vec3 position(Object* transform);

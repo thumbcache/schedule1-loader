@@ -194,7 +194,7 @@ static bool capture(Stored& s) {
     }
     for (auto& job : pack.queue) s.queue.push_back({job.id, job.left});
     for (auto& text : drops::owed()) s.items.push_back({-1, text});
-    if (pack.host) s.drops = drops::save();
+    if (pack.host) s.drops = drops::save(), s.ages = drops::ages();
     return true;
 }
 
@@ -293,7 +293,7 @@ static void loadPack() {
                 if (!putBack(index, text)) pack.lost.push_back({index, text});
             for (auto& [id, left] : s.queue)
                 if (left > 0) pack.queue.push_back({id, left});
-            if (pack.host) drops::load(s.drops);
+            if (pack.host) drops::load(s.drops, s.ages);
             logf("inventory loaded: file %d of %s, %d items, %d unknown, %s", s.number, s.when.c_str(), (int)s.items.size(), (int)pack.lost.size(), exact ? "matches the save" : "closest match");
             s.stamp = stamp;
             if (s.number > 0 && pack.files.hasPending() && pack.files.write(s, false)) pack.files.dropPending();
@@ -430,7 +430,18 @@ static void work(float dt) {
 
 static std::string spill(const Item& item) { return drops::place((Object*)item.get()); }
 
+static std::string pocket(Object* cash) {
+    Object* bank = il::singleton(il::cls("ScheduleOne.Money", "MoneyManager"));
+    float amount = cashOf(cash);
+    if (!bank || amount <= 0 || !isCash(il::get<Object*>(localInventory.object, "<cashInstance>k__BackingField", nullptr))) return "Your cash is not ready yet.";
+    bool yes = true, ok = false;
+    il::call(bank, "ChangeCashBalance", {&amount, &yes, &yes}, nullptr, &ok);
+    changed = dirty = true;
+    return ok ? "" : "Your cash is not ready yet.";
+}
+
 static std::string give(Object* item) {
+    if (isCash(item)) return pocket(item);
     Reach r = reach();
     std::string problem = receive(keep(item), countOf(item), r.carried());
     if (problem.empty()) changed = dirty = true;
@@ -438,6 +449,7 @@ static std::string give(Object* item) {
 }
 
 static bool fits(Object* item) {
+    if (isCash(item)) return localInventory.object != nullptr;
     Reach r = reach();
     return room(keep(item), r.carried()) >= countOf(item);
 }
@@ -763,7 +775,7 @@ static void tick(const Frame& frame) {
         return;
     }
     watchSave();
-    drops::tick({frame.dt, pack.host, pack.saving || !unsafe().empty(), frame.player, frame.camera, give, fits});
+    drops::tick({frame.dt, pack.host, pack.saving || !unsafe().empty(), frame.paused, frame.player, frame.camera, give, fits});
     changed |= drops::changed();
     sinceView += frame.dt;
     sinceMixes += frame.dt;

@@ -15,6 +15,7 @@ public:
     void cancel();
     bool rush();
     bool preparing() const { return stage == Playing && !rushing && clock < clip.ready; }
+    bool steady() const { return clip.steady; }
     float untilHit() const;
     void stop();
     void aim(V mouth) { shown.mouth = mouth; }
@@ -66,4 +67,7 @@ private:
 };
 
 substances::Dose usual(int drugType, const std::string& item);
+
+enum Smoke { SmokeJoint, SmokeBong, SmokeMixed };
+substances::Way smokeWay(const substances::Dose& dose, int choice, float roll);
 }

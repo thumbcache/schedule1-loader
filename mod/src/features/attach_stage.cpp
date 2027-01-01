@@ -3,6 +3,7 @@
 #include "game.hpp"
 #include "gunplay_math.hpp"
 #include "il2cpp.hpp"
+#include "models.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <cmath>
@@ -170,13 +171,53 @@ static bool bounds(Object* copy, V& low, V& high) {
     return any;
 }
 
+static bool shownOn(Object* renderer, Object* root) {
+    if (!il::value(il::call(renderer, "get_enabled"), false)) return false;
+    for (Object* t = transformOf(renderer); il::alive(t) && il::nativePtr(t) != il::nativePtr(root); t = il::call(t, "get_parent"))
+        if (!il::value(il::call(il::call(t, "get_gameObject"), "get_activeSelf"), false)) return false;
+    std::string name = il::text(il::call(renderer, "get_name"));
+    return name.find("LOD1") == std::string::npos && name.find("LOD2") == std::string::npos && name.find("LOD3") == std::string::npos;
+}
+
+static bool putCar(const std::string& code) {
+    Object* manager = il::singleton(il::cls("ScheduleOne.Vehicles", "VehicleManager"));
+    Object* prefab = manager ? il::call(manager, "GetVehiclePrefab", {il::str(code)}) : nullptr;
+    Object *root = transformOf(prefab), *pivot = transformOf(set.pivot.object);
+    if (!root || !pivot) return false;
+    set.gun.set(thing("leet bench car", set.pivot.object));
+    face(pivot, "set_localRotation", {});
+    V base = where(root), low, high;
+    Q turned = feel::inverse(facing(root));
+    int count = 0;
+    for (Object* r : partsOf(il::call(prefab, "get_gameObject"), unity("MeshRenderer"))) {
+        Object* filter = shownOn(r, root) ? il::call(r, "GetComponent", {il::typeOf(unity("MeshFilter"))}, "Type") : nullptr;
+        Object* mesh = il::alive(filter) ? il::call(filter, "get_sharedMesh") : nullptr;
+        Object* made = il::alive(mesh) ? models::attach(transformOf(set.gun.object), "part", mesh, il::array(il::call(r, "get_sharedMaterials")), set.layer) : nullptr;
+        if (!made) continue;
+        Object *from = transformOf(r), *to = transformOf(made);
+        place(to, "set_localPosition", feel::turn(turned, where(from) - base));
+        face(to, "set_localRotation", feel::unit(turned * facing(from)));
+        place(to, "set_localScale", il::value(il::call(from, "get_lossyScale"), V{1, 1, 1}));
+        count++;
+    }
+    if (!count || !bounds(set.gun.object, low, high)) return false;
+    V size = high - low, middle = (low + high) * 0.5f - where(pivot);
+    float scale = 1 / std::max({size.x, size.y, size.z, 0.1f});
+    place(transformOf(set.gun.object), "set_localScale", {scale, scale, scale});
+    place(transformOf(set.gun.object), "set_localPosition", middle * -scale);
+    set.size = 1.08f;
+    logf("attach: %s shown with %d parts", code.c_str(), count);
+    return true;
+}
+
 static bool put(const std::string& id) {
+    destroy(set.gun);
+    if (id.rfind("car_", 0) == 0) return putCar(id.substr(4));
     Object* def = weapons::findDefinition(id);
     Object* stored = def ? il::get<Object*>(def, "StoredItem", nullptr) : nullptr;
     Object *source = il::alive(stored) ? il::call(stored, "get_gameObject") : nullptr, *shelf = transformOf(set.shelf.object), *pivot = transformOf(set.pivot.object);
     Object* copy = source && shelf ? il::callStatic(unity("Object"), "Instantiate", {source, shelf}, "Object,Transform") : nullptr;
     if (!il::alive(copy)) return false;
-    destroy(set.gun);
     set.gun.set(copy);
     strip(copy);
     bool world = false, yes = true;
@@ -208,6 +249,11 @@ void show(const std::string& id, const Pose& pose, float dt) {
     ID3D11Texture2D* texture = nullptr;
     if (auto* raw = pointer && il::alive(set.target.object) ? (IUnknown*)pointer(set.target.object) : nullptr) raw->QueryInterface(IID_PPV_ARGS(&texture));
     if (texture) offer(texture), texture->Release();
+}
+
+void* texture() {
+    std::lock_guard g(lock);
+    return offered;
 }
 
 void close() {

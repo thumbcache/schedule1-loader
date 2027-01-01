@@ -4,19 +4,18 @@
 #include "il2cpp.hpp"
 #include "imgui_internal.h"
 #include "module.hpp"
+#include "party.hpp"
 #include "servers.hpp"
 #include "style.hpp"
 #include <algorithm>
 #include <cmath>
-#include <set>
 
 namespace menus {
 enum Page { None, Video, Mods, Players };
-struct Row { uint64_t id = 0; std::string name, state; bool kick = false; };
 struct View {
-    int page = None, limit = 0;
+    int page = None;
     float x = 0, top = 0, width = 0, height = 0, scale = 1, alpha = 1;
-    std::vector<Row> rows;
+    party::View party;
     std::string note;
 };
 static constexpr float contentWidth = 660, contentHeight = 300;
@@ -217,7 +216,7 @@ static void settingsPage(View& next) {
     next.alpha = std::clamp(il::value(il::call(il::get<Object*>(screen, "Group", nullptr), "get_alpha"), 1.f), 0.f, 1.f);
 }
 
-static il::Held invite, inviteButton, bank;
+static il::Held invite, inviteButton, bank, lobbyBox;
 static bool inviteRefused, inviteFull;
 static std::string notice;
 static DWORD noticed;
@@ -282,59 +281,23 @@ static void showInvite(bool on) {
     il::call(bank.object, "set_anchoredPosition", {&at});
 }
 
-static std::vector<Row> members(uint64_t lobby, bool host) {
-    Class* matchmaking = il::cls("Steamworks", "SteamMatchmaking");
-    Object* items = nullptr;
-    il::getStatic(il::cls("ScheduleOne.PlayerScripts", "Player"), "PlayerList", &items);
-    std::set<std::string> here;
-    for (Object* p : il::list(items))
-        if (il::alive(p)) here.insert(il::text(il::call(p, "get_PlayerCode")));
-    uint64_t me = il::value(il::callStatic(il::cls("Steamworks", "SteamUser"), "GetSteamID"), uint64_t(0));
-    uint64_t owner = il::value(il::callStatic(matchmaking, "GetLobbyOwner", {&lobby}), uint64_t(0));
-    int count = il::value(il::callStatic(matchmaking, "GetNumLobbyMembers", {&lobby}), 0);
-    std::vector<Row> out;
-    for (int i = 0; i < count && i < 64; i++) {
-        uint64_t id = il::value(il::callStatic(matchmaking, "GetLobbyMemberByIndex", {&lobby, &i}), uint64_t(0));
-        if (!id) continue;
-        bool joined = id == me || here.count(std::to_string(id));
-        Row row{id, il::text(il::callStatic(il::cls("Steamworks", "SteamFriends"), "GetFriendPersonaName", {&id})), id == owner ? "Host" : id == me ? "You" : joined ? "" : "Joining", host && joined && id != me};
-        out.push_back(row);
-    }
-    return out;
-}
-
 static void pausePage(Object* pause, View& next) {
-    static DWORD last;
-    static std::vector<Row> rows;
-    static uint64_t lobby;
-    static int limit;
-    static bool host;
     Object* screen = il::get<Object*>(pause, "Screen", nullptr);
+    party::View now = party::view();
+    static DWORD last;
     if (GetTickCount() - last > 500) {
         last = GetTickCount();
-        Object* object = il::singleton(il::cls("ScheduleOne.Networking", "Lobby"));
-        lobby = object && yes(object, "get_IsInLobby") ? il::value(il::call(object, "get_LobbyID"), uint64_t(0)) : 0;
-        host = lobby && yes(object, "get_IsHost");
-        limit = lobby ? il::value(il::callStatic(il::cls("Steamworks", "SteamMatchmaking"), "GetLobbyMemberLimit", {&lobby}), 0) : 0;
-        rows = lobby ? members(lobby, host) : std::vector<Row>{};
-        inviteFull = limit > 0 && (int)rows.size() >= limit;
-        showInvite(host);
+        inviteFull = now.limit > 0 && (int)now.rows.size() >= now.limit;
+        showInvite(now.inLobby && now.host);
     }
-    if (!lobby || !yes(screen, "get_IsOpen")) return;
+    if (!now.inLobby || !yes(screen, "get_IsOpen")) return;
     float scale = il::value(il::call(transformOf(pause), "get_lossyScale"), Vec3{}).x;
     if (scale < 0.2f || scale > 8) return;
     next.page = Players;
     next.scale = scale;
-    next.limit = limit;
-    next.rows = rows;
+    next.party = std::move(now);
     next.alpha = std::clamp(il::value(il::call(il::get<Object*>(screen, "Group", nullptr), "get_alpha"), 1.f), 0.f, 1.f);
     if (GetTickCount() - noticed < 8000) next.note = notice;
-}
-
-static void publish(View& next) {
-    placed = il::alive(tabs.screen.object);
-    std::lock_guard g(lock);
-    view = std::move(next);
 }
 
 static bool due() {
@@ -344,11 +307,42 @@ static bool due() {
     return true;
 }
 
+static void findLobbyBox() {
+    static DWORD last;
+    if (il::alive(lobbyBox.object) || GetTickCount() - last < 1000) return;
+    last = GetTickCount();
+    lobbyBox.set(nullptr);
+    for (Object* o : il::array(il::callStatic(unity("Resources"), "FindObjectsOfTypeAll", {il::typeOf(il::cls("ScheduleOne.UI.Multiplayer", "LobbyInterface"))}, "Type")))
+        if (Object* box = il::alive(o) ? il::get<Object*>(o, "Container", nullptr) : nullptr; il::alive(box)) lobbyBox.set(box);
+}
+
+static void menuParty(View& next) {
+    static bool told;
+    party::View now = party::view();
+    if (!now.shown) return;
+    findLobbyBox();
+    next.page = Players;
+    next.party = std::move(now);
+    next.scale = 0;
+    View box;
+    if (!yes(objectOf(lobbyBox.object), "get_activeInHierarchy") || !measure(lobbyBox.object, box)) return;
+    next.x = box.x + box.width, next.top = box.top, next.height = box.height;
+    if (!told) logf("menus: lobby box %.0f x %.0f at %.0f, %.0f", box.width, box.height, box.x, box.top);
+    told = true;
+}
+
+static void publish(View& next) {
+    placed = il::alive(tabs.screen.object);
+    std::lock_guard g(lock);
+    view = std::move(next);
+}
+
 static void menu() {
     View next;
     if (!il::alive(tabs.screen.object) && due())
         if (Object* root = il::callStatic(unity("GameObject"), "Find", {il::str("MainMenu")}); il::alive(root)) attach(part(root, il::cls("ScheduleOne.UI.MainMenu", "SettingsScreen")));
     if (il::alive(tabs.screen.object)) settingsPage(next);
+    if (!next.page) menuParty(next);
     publish(next);
 }
 
@@ -446,54 +440,115 @@ static void drawSettings(const View& v) {
     end();
 }
 
-static void drawPlayers(const View& v) {
-    using namespace ui;
+static float tall(const std::string& text, float px, float width) {
+    return text.empty() ? 0 : std::ceil(ui::semi->CalcTextSizeA(ui::em(px), FLT_MAX, width, text.c_str()).y) + 6 * ui::G;
+}
+
+static float paragraph(ImVec2 at, const std::string& text, float px, float width, ImU32 color) {
+    if (!text.empty()) ImGui::GetWindowDrawList()->AddText(ui::semi, ui::em(px), {std::floor(at.x), std::floor(at.y)}, color, text.c_str(), nullptr, width);
+    return tall(text, px, width);
+}
+
+static bool sureButton(const char* label, uint64_t key, ImVec2 size, float px) {
     static uint64_t asked;
     static double since;
+    if (ImGui::GetTime() - since > 3) asked = 0;
+    bool sure = asked == key;
+    if (!ui::gameButton(sure ? "Sure?" : label, size, sure ? 0x4D4D4D : 0x707070, 0x4D4D4D, px)) return false;
+    asked = sure ? 0 : key, since = ImGui::GetTime();
+    return sure;
+}
+
+struct Choice { const char* label; void (*run)(); bool main, ask; };
+static std::vector<Choice> choices(const party::View& p) {
+    if (p.failed && p.retry) return {{"Try Again", servers::retryJoin, true, false}, {"Close", servers::dismissJoin, false, false}};
+    if (p.failed) return {{"Close", servers::dismissJoin, false, false}};
+    if (p.host && !p.world) return {{"Start World", servers::start, true, false}, {"Invite", servers::invite, false, false}, {"Leave", servers::cancelJoin, false, true}};
+    if (p.host) return {};
+    if (p.busy) return {{p.inLobby ? "Leave" : "Cancel", servers::cancelJoin, false, false}};
+    return {{"Leave", servers::cancelJoin, false, true}};
+}
+
+static void drawRow(const party::Row& r, bool shade) {
+    using namespace ui;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x, right = p.x + w - 14 * G, middle = p.y + 16 * G;
+    if (shade) ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + w, p.y + 32 * G}, tone(0xFFFFFF, 0.04f));
+    if (r.kick) {
+        right -= 58 * G;
+        ImGui::SetCursorScreenPos({right, p.y + 5 * G});
+        if (sureButton("Kick", r.id, {58 * G, 22 * G}, 12)) servers::kick(r.id);
+        right -= 10 * G;
+    }
+    if (!r.state.empty()) {
+        right -= ui::measure(r.state.c_str(), 12).x;
+        write({right, middle}, r.state.c_str(), 12, r.differs ? tone(0xFFB84D) : tone(0xA0A0A0));
+        right -= 10 * G;
+    }
+    ImGui::GetWindowDrawList()->PushClipRect(p, {right, p.y + 32 * G}, true);
+    write({p.x + 14 * G, middle}, r.name.c_str(), 14, tone(0xFFFFFF));
+    ImGui::GetWindowDrawList()->PopClipRect();
+    ImGui::SetCursorScreenPos({p.x, p.y + 32 * G});
+    ImGui::Dummy({1, 0});
+}
+
+static void drawChoices(const std::vector<Choice>& all, ImVec2 at, float width) {
+    using namespace ui;
+    float gap = 6 * G, each = (width - gap * (all.size() - 1.f)) / all.size();
+    for (size_t i = 0; i < all.size(); i++) {
+        auto& c = all[i];
+        ImGui::SetCursorScreenPos({at.x + i * (each + gap), at.y});
+        ImVec2 size{each, 28 * G};
+        bool pressed = c.ask ? sureButton(c.label, ~uint64_t(0), size, 13) : gameButton(c.label, size, c.main ? 0x278218 : 0x707070, c.main ? 0x3BB727 : 0x4D4D4D, 13);
+        if (pressed) c.run();
+    }
+}
+
+static ImVec2 partyPlace(const View& v, ImVec2 size) {
     ImVec2 screen = ImGui::GetIO().DisplaySize;
-    G = v.scale;
-    float width = 300, tallest = screen.y / G - 190, list = std::min(v.rows.size() * 32.f, std::max(64.f, tallest - 46)), foot = v.note.empty() ? 0 : 24;
-    ImVec2 size{width * G, (44 + list + foot + 8) * G}, at{std::floor(screen.x - (width + 22) * G), std::floor(150 * G)};
+    ImVec2 at{screen.x - size.x - 22 * ui::G, 150 * ui::G};
+    if (v.scale > 0 || v.height <= 0) return {std::floor(at.x), std::floor(at.y)};
+    float top = screen.y - v.top, bottom = top + v.height, gap = 10 * ui::G;
+    at.x = v.x - size.x;
+    at.y = top + v.height / 2 < screen.y / 2 ? bottom + gap : top - gap - size.y;
+    return {std::floor(std::clamp(at.x, 0.f, std::max(0.f, screen.x - size.x))), std::floor(std::clamp(at.y, 0.f, std::max(0.f, screen.y - size.y)))};
+}
+
+static void drawPlayers(const View& v) {
+    using namespace ui;
+    const party::View& p = v.party;
+    ImVec2 screen = ImGui::GetIO().DisplaySize;
+    G = v.scale > 0 ? v.scale : servers::uiScale(screen.y);
+    float width = 300 * G, inner = width - 28 * G, words = tall(p.line, 13, inner) + tall(v.note, 12, inner);
+    for (auto& n : p.notes) words += tall(n, 12, inner);
+    auto buttons = choices(p);
+    float foot = words + (buttons.empty() ? 0 : 36 * G), room = std::max(64 * G, screen.y - 190 * G - 52 * G - foot);
+    float list = std::min(p.rows.size() * 32 * G, room);
+    ImVec2 size{width, 52 * G + list + foot}, at = partyPlace(v, size);
     begin("leet-players", at, size, v.alpha);
     ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + size.x, at.y + size.y}, tone(0, 0.784f));
-    write({at.x + 14 * G, at.y + 21 * G}, "Players", 18, tone(0xFFFFFF));
-    std::string count = std::to_string(v.rows.size()) + (v.limit > 0 ? " / " + std::to_string(v.limit) : "");
-    write({at.x + size.x - 14 * G - ui::measure(count.c_str(), 14).x, at.y + 21 * G}, count.c_str(), 14, tone(0xA0A0A0));
+    write({at.x + 14 * G, at.y + 21 * G}, p.world ? "Players" : p.failed && !p.inLobby ? "Not joined" : "Party", 18, tone(0xFFFFFF));
+    if (!p.rows.empty()) {
+        std::string count = std::to_string(p.rows.size()) + (p.limit > 0 ? " / " + std::to_string(p.limit) : "");
+        write({at.x + size.x - 14 * G - ui::measure(count.c_str(), 14).x, at.y + 21 * G}, count.c_str(), 14, tone(0xA0A0A0));
+    }
     ImGui::SetCursorScreenPos({at.x, at.y + 42 * G});
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
-    ImGui::BeginChild("list", {size.x, list * G});
-    if (ImGui::GetTime() - since > 3) asked = 0;
-    for (size_t i = 0; i < v.rows.size(); i++) {
-        auto& r = v.rows[i];
-        ImGui::PushID((int)i);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float w = ImGui::GetContentRegionAvail().x, right = p.x + w - 14 * G, middle = p.y + 16 * G;
-        if (i % 2 == 0) ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + w, p.y + 32 * G}, tone(0xFFFFFF, 0.04f));
-        if (r.kick) {
-            right -= 58 * G;
-            ImGui::SetCursorScreenPos({right, p.y + 5 * G});
-            bool sure = asked == r.id;
-            if (gameButton(sure ? "Sure?" : "Kick", {58 * G, 22 * G}, sure ? 0x4D4D4D : 0x707070, 0x4D4D4D, 12)) {
-                if (sure) servers::kick(r.id), asked = 0;
-                else asked = r.id, since = ImGui::GetTime();
-            }
-            right -= 10 * G;
+    if (list > 0) {
+        ImGui::BeginChild("list", {size.x, list});
+        for (size_t i = 0; i < p.rows.size(); i++) {
+            ImGui::PushID((int)i);
+            drawRow(p.rows[i], i % 2 == 0);
+            ImGui::PopID();
         }
-        if (!r.state.empty()) {
-            right -= ui::measure(r.state.c_str(), 12).x;
-            write({right, middle}, r.state.c_str(), 12, tone(0xA0A0A0));
-            right -= 10 * G;
-        }
-        ImGui::GetWindowDrawList()->PushClipRect(p, {right, p.y + 32 * G}, true);
-        write({p.x + 14 * G, middle}, r.name.c_str(), 14, tone(0xFFFFFF));
-        ImGui::GetWindowDrawList()->PopClipRect();
-        ImGui::SetCursorScreenPos({p.x, p.y + 32 * G});
-        ImGui::Dummy({1, 0});
-        ImGui::PopID();
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
     ImGui::PopStyleVar();
-    if (foot > 0) write({at.x + 14 * G, at.y + size.y - 17 * G}, v.note.c_str(), 12, tone(0xA8A8A8));
+    float x = at.x + 14 * G, y = at.y + 46 * G + list;
+    y += paragraph({x, y}, p.line, 13, inner, tone(0xFFFFFF));
+    for (auto& n : p.notes) y += paragraph({x, y}, n, 12, inner, tone(0xFFB84D));
+    y += paragraph({x, y}, v.note, 12, inner, tone(0xA8A8A8));
+    if (!buttons.empty()) drawChoices(buttons, {x, y + 2 * G}, inner);
     end();
 }
 
@@ -553,9 +608,24 @@ static void draw() {
     drawn = true;
 }
 
+static party::View sample() {
+    char text[16] = "";
+    GetEnvironmentVariableA("LEET_PARTY", text, sizeof text);
+    std::string kind = text;
+    party::View p;
+    p.shown = p.inLobby = true, p.limit = 8;
+    p.rows = {{1, "Alex", "Host   v10", false, false}, {2, "Mason", "Ready   v10", kind != "guest", false}, {3, "Riley", "Loading   v9", kind != "guest", true}, {4, "Quinn with a very long display name", "In lobby   no mod", kind != "guest", true}};
+    if (kind == "host") p.host = true, p.line = "Start the world and everyone here comes along.", p.notes = {"Riley has version 9 of the mod and you have version 10. Riley should update.", "Quinn does not have this mod. Custom items are off while you play together."};
+    else if (kind == "guest") p.busy = true, p.line = "Alex is loading the world, 24 s";
+    else if (kind == "lost") p = {}, p.shown = p.failed = p.retry = true, p.line = "The connection to Alex was lost.";
+    else p.host = p.world = true;
+    return p;
+}
+
 static void demo() {
     static bool begun;
-    if (!begun && GetEnvironmentVariableA("LEET_SETTINGS", nullptr, 0)) fake = 0;
+    if (!begun && (GetEnvironmentVariableA("LEET_SETTINGS", nullptr, 0) || GetEnvironmentVariableA("LEET_PARTY", nullptr, 0))) fake = 0;
+    if (!begun && GetEnvironmentVariableA("LEET_PARTY", nullptr, 0)) party::demo(sample());
     begun = true;
     if (fake < 0) return;
     placed = true;
@@ -564,8 +634,7 @@ static void demo() {
     next.scale = 1.3f;
     next.width = contentWidth * next.scale, next.height = contentHeight * next.scale;
     next.x = (1920 - next.width) / 2, next.top = 540 + 120 * next.scale;
-    next.limit = 8;
-    next.rows = {{1, "Alex", "Host", false}, {2, "Mason", "", true}, {3, "Riley", "", true}, {4, "Jordan", "Joining", false}, {5, "Quinn with a very long display name", "", true}};
+    next.party = sample();
     std::lock_guard g(lock);
     view = std::move(next);
 }

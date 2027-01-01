@@ -11,7 +11,7 @@ static std::mutex lock;
 static View shared;
 static Clock::time_point changedAt;
 static float seen = 0;
-static constexpr unsigned grey = 0x9A9A9A, red = 0xD0453B, amber = 0xD9A441, white = 0xFFFFFF;
+static constexpr unsigned grey = 0x9A9A9A, red = 0xDD4949, amber = 0xE5882A, white = 0xFFFFFF;
 
 void show(View view) {
     std::lock_guard hold(lock);
@@ -82,21 +82,20 @@ static void status(const View& v, float age) {
     for (auto& w : v.body.wounds) rows += w.on();
     float open = std::clamp(9 - age, 0.f, 1.f), G = ui::G, tall = std::max(74.f, rows * 17 + 14.f) * G;
     float wide = 54 * G + open * (widest(v.body) + 14 * G);
-    ImVec2 at{18 * G, io.DisplaySize.y - 150 * G - tall};
-    ImDrawList* d = ImGui::GetBackgroundDrawList();
-    d->AddRectFilled(at, {at.x + wide, at.y + tall}, ui::tone(0, 0.72f * seen), 4 * G);
-    doll(d, {at.x + 7 * G, at.y + (tall - 60 * G) / 2}, G, v.body, seen);
-    if (open > 0) lines(d, {at.x + 54 * G, at.y + (tall - rows * 17 * G) / 2}, v.body, seen * open);
+    ui::Slot box = ui::slot("wounds", ui::Place::Corner, {wide, tall}, 30);
+    if (!box) return;
+    box.alpha *= seen;
+    ImVec2 at = box.at;
+    ImDrawList* d = ui::hudBox(box);
+    doll(d, {at.x + 7 * G, at.y + (tall - 60 * G) / 2}, G, v.body, 1);
+    if (open > 0) lines(d, {at.x + 54 * G, at.y + (tall - rows * 17 * G) / 2}, v.body, open);
+    ui::endHudBox();
 }
 
 static void prompt(const View& v) {
     if (!v.shown || v.prompt.empty() || v.promptAge > 5) return;
-    ImGuiIO& io = ImGui::GetIO();
-    float alpha = std::clamp(std::min(v.promptAge * 5, (5 - v.promptAge) * 2), 0.f, 1.f), G = ui::G;
-    ImVec2 size = ui::measure(v.prompt.c_str(), 14), at{(io.DisplaySize.x - size.x) / 2, io.DisplaySize.y - 128 * G};
-    ImDrawList* d = ImGui::GetForegroundDrawList();
-    d->AddText(ui::semi, ui::em(14), {at.x + G, at.y + G}, ui::tone(0, 0.7f * alpha), v.prompt.c_str());
-    d->AddText(ui::semi, ui::em(14), at, ui::tone(white, alpha), v.prompt.c_str());
+    float alpha = std::clamp(std::min(v.promptAge * 5, (5 - v.promptAge) * 2), 0.f, 1.f);
+    ui::tip("wound tip", v.prompt, alpha);
 }
 
 void drawStatus() {

@@ -1,7 +1,19 @@
 #include "attach_saves.hpp"
+#include "bar.hpp"
+#include "backroom.hpp"
+#include "club.hpp"
+#include "fights.hpp"
+#include "defence.hpp"
 #include "game.hpp"
+#include "gangs.hpp"
 #include "il2cpp.hpp"
+#include "garage.hpp"
+#include "glass_break.hpp"
+#include "market.hpp"
+#include "police.hpp"
+#include "robbery.hpp"
 #include "inventory_slot.hpp"
+#include "toll.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <climits>
@@ -203,6 +215,18 @@ static unsigned long long worldTime() {
 }
 
 static void takeStock() {
+    market::worldOpened(saveKey, worldTime());
+    police::worldOpened(saveKey, worldTime());
+    robbery::worldOpened(saveKey, worldTime());
+    garage::worldOpened(saveKey, worldTime());
+    gangs::worldOpened(saveKey, worldTime());
+    defence::worldOpened(saveKey, worldTime());
+    bar::worldOpened(saveKey, worldTime());
+    fights::worldOpened(saveKey, worldTime());
+    club::worldOpened(saveKey, worldTime());
+    toll::worldOpened(saveKey, worldTime());
+    backroom::worldOpened(saveKey, worldTime());
+    panes::worldOpened(saveKey, worldTime());
     auto records = readRecords();
     std::vector<Here> here;
     for (auto& p : places(true))
@@ -238,13 +262,25 @@ static bool written;
 void savesBefore() {
     written = false;
     if (!host || saveKey.empty() || !checked) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    market::beforeSave(saveKey, timeOf(now), worldTime());
+    police::beforeSave(saveKey, timeOf(now), worldTime());
+    robbery::beforeSave(saveKey, timeOf(now), worldTime());
+    garage::beforeSave(saveKey, timeOf(now), worldTime());
+    gangs::beforeSave(saveKey, timeOf(now), worldTime());
+    defence::beforeSave(saveKey, timeOf(now), worldTime());
+    bar::beforeSave(saveKey, timeOf(now), worldTime());
+    fights::beforeSave(saveKey, timeOf(now), worldTime());
+    club::beforeSave(saveKey, timeOf(now), worldTime());
+    toll::beforeSave(saveKey, timeOf(now), worldTime());
+    backroom::beforeSave(saveKey, timeOf(now), worldTime());
+    panes::beforeSave(saveKey, timeOf(now), worldTime());
     noted = entriesNow();
     auto all = readRecords();
     Record& mine = all[saveKey];
     if (noted.empty() && mine.kept.empty() && !mine.stamp) return void(written = true);
     if (mine.stamp) mine.kept = std::vector<Entry>(current(mine, worldTime()));
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
     mine.fresh = noted, mine.stamp = timeOf(now);
     written = writeRecords(all);
     logf("weapons: noted %d custom items before the save, %s", (int)noted.size(), written ? "ok" : "failed");
@@ -252,6 +288,18 @@ void savesBefore() {
 
 static void record() {
     if (!written) savesBefore();
+    market::afterSave(saveKey, worldTime());
+    police::afterSave(saveKey, worldTime());
+    robbery::afterSave(saveKey, worldTime());
+    garage::afterSave(saveKey, worldTime());
+    gangs::afterSave(saveKey, worldTime());
+    defence::afterSave(saveKey, worldTime());
+    bar::afterSave(saveKey, worldTime());
+    fights::afterSave(saveKey, worldTime());
+    club::afterSave(saveKey, worldTime());
+    toll::afterSave(saveKey, worldTime());
+    backroom::afterSave(saveKey, worldTime());
+    panes::afterSave(saveKey, worldTime());
     if (!written) return;
     written = false;
     auto all = readRecords();

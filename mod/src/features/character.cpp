@@ -143,6 +143,12 @@ static void menu() {
 
 static Object* currentOf(Object* player) { return il::call(player, "get_CurrentAppearance"); }
 
+bool ownLook(Object* player, Look& out) {
+    Object* now = loaded ? currentOf(player) : nullptr;
+    if (now) out = readLook(now, mine);
+    return now != nullptr;
+}
+
 static void loadMine(Object* player) {
     int seed = il::value(il::callStatic(il::cls("ScheduleOne.DevUtilities", "GameManager"), "get_Seed"), 0);
     std::string code = il::text(il::call(player, "get_PlayerCode"));

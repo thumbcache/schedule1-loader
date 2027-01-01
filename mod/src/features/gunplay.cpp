@@ -361,18 +361,18 @@ static void shot(Object* camera, bool crouched, float speed) {
     m.sinceShot = 0;
     m.cut = true;
     auto kick = feel::patternAt(now.seed, m.shots, now.profile.climb, now.profile.side);
-    float amount = opt.recoil * power * steady * rapid;
+    float amount = opt.recoil * power * steady * rapid * feel::tuned.view * feel::settled(m.shots, now.profile.automatic);
     float gap = std::max(il::get<float>(now.item.object, "FireCooldown", 0.3f), 0.05f);
-    m.recoil.shot({kick.x * amount, kick.y * amount}, now.profile.recovery, std::min(gap * 1.15f + 0.02f, 0.3f));
-    float hold = (1 - 0.45f * m.ads) * rapid * (now.profile.automatic ? 1.f : 1.6f), roll = kick.x > 0 ? -1.f : 1.f;
+    m.recoil.shot({kick.x * amount, kick.y * amount}, feel::recoveryOf(now.profile.recovery), std::min(gap * 1.15f + 0.02f, 0.3f));
+    float hold = (1 - 0.45f * m.ads) * rapid * (now.profile.automatic ? 1.f : 1.6f) * feel::tuned.gun * std::min(opt.recoil.load(), 1.f), roll = kick.x > 0 ? -1.f : 1.f;
     impulse({V{kick.x * 0.0006f, 0.0006f, -now.profile.kickBack * 0.06f} * (power * hold), V{-now.profile.kickUp, kick.x * 1.5f, roll * now.profile.kickUp * 0.25f} * (power * hold)});
     if (!probe && amount > 0) probe = 1;
-    float intensity = now.profile.shake * opt.shake * power * 0.5f, lasting = 0.12f;
+    float intensity = now.profile.shake * opt.shake * power * 0.5f * feel::tuned.shake, lasting = 0.12f;
     bool fade = true;
     if (intensity > 0.01f) il::call(camera, "StartCameraShake", {&intensity, &lasting, &fade});
     Object* lens = il::get<Object*>(camera, "Camera", nullptr);
     if (il::alive(lens) && opt.shake > 0) {
-        float fov = il::value(il::call(lens, "get_fieldOfView"), 60.f) + now.profile.shake * 2.5f * opt.shake * power * rapid;
+        float fov = il::value(il::call(lens, "get_fieldOfView"), 60.f) + now.profile.shake * 2.5f * opt.shake * power * rapid * feel::tuned.punch;
         il::call(lens, "set_fieldOfView", {&fov});
     }
 }
@@ -393,7 +393,7 @@ static feel::Aim turnView(Object* camera, float dt, bool canLook) {
         if (wrote.x != 0 || wrote.y != 0) il::write(camera, "mouseX", x), il::write(camera, "mouseY", y);
         player = {opt.flipSide ? -x : x, opt.flipUp ? -y : y};
     }
-    if (!canLook || il::get<Object*>(camera, "focusRoutine", nullptr)) {
+    if (!canLook || game::focusing(camera)) {
         if (!canLook && (wrote.x != 0 || wrote.y != 0)) look({});
         wrote = {};
         m.recoil.clear();

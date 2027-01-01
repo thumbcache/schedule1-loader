@@ -5,7 +5,7 @@ using substances::Way;
 
 struct Fore { V elbow, wrist, along; };
 
-static const std::pair<const char*, Model> looks[] = {{"leet_bandage", Roll}, {"leet_splint", Slats}, {"leet_painkillers", PillBottle}, {"leet_first_aid_kit", KitBox}};
+static const std::pair<const char*, Model> looks[] = {{"leet_bandage", Roll}, {"leet_splint", Slats}, {"leet_painkillers", PillBottle}, {"leet_first_aid_kit", KitBox}, {"leet_naloxone", Injector}};
 
 bool plain(const std::string& item) {
     for (auto& [id, model] : looks)
@@ -19,7 +19,7 @@ bool lookFor(const substances::Dose& d, Look& look) {
     return false;
 }
 
-bool shows(Model m) { return m == Roll || m == Slats || m == PillBottle || m == KitBox; }
+bool shows(Model m) { return m == Roll || m == Slats || m == PillBottle || m == KitBox || m == Injector; }
 
 static bool onArm(const Look& l) { return l.full > 0.75f; }
 
@@ -35,6 +35,7 @@ Clip clipFor(const Look& l) {
     case Roll: return {4.8f, 3.9f, {}, 0};
     case KitBox: return {4.8f + fetch, 3.9f + fetch, {{0.35f, SoundOpen}}, 1};
     case Slats: return {4.9f, 4.0f, {{1.75f, SoundCut}, {2.45f, SoundCut}, {3.15f, SoundCut}}, 3};
+    case Injector: return {3.0f, 2.25f, {{0.68f, SoundOpen}, {1.42f, SoundOpen}}, 2, 2.25f, true};
     default: return {3.6f + shake, 2.3f + shake, {}, 0};
     }
 }
@@ -188,6 +189,26 @@ static void kit(const Look& l, float t, Scene& s) {
     if (gone < 0.98f) s.add(KitBox, {at, around({1, 0, 0}, -38)});
 }
 
+static void inject(float t, Scene& s) {
+    float in = ramp(t, 0, 0.45f), out = ramp(t, 2.35f, 2.95f), pull = ramp(t, 0.6f, 0.85f), lowering = ramp(t, 0.9f, 1.28f) * (1 - ramp(t, 2.3f, 2.6f)), press = ramp(t, 1.34f, 1.44f) * (1 - ramp(t, 2.25f, 2.4f));
+    V low{0.05f, -0.15f, 0.05f}, shown{0.016f, -0.036f, 0.09f}, leg{0.027f, -0.048f, 0.079f};
+    V up = unit(mix(V{0.32f, 0.94f, -0.12f}, V{-0.03f, 0.96f, -0.27f}, lowering));
+    V at = mix(mix(mix(low, shown, in), leg, lowering), low, out) - up * (0.0042f * press) + V{0.0003f * std::sin(t * 41), 0, 0} * press;
+    V tip = at - up * 0.0165f;
+    s.shown[Left] = s.shown[Right] = true;
+    s.elbow[Left] = {-0.18f, -0.132f, 0.042f}, s.elbow[Right] = mix(V{0.173f, -0.104f, 0.034f}, V{0.187f, -0.086f, 0.028f}, lowering);
+    s.grip[Right] = rod(Right, at, up, mix(V{-0.61f, 0.11f, -0.78f}, V{-0.7f, -0.21f, -0.68f}, lowering), 104, 58, 14);
+    s.grip[Right].wrap = 0.0048f;
+    s.add(Injector, {tip, yz(up, V{0, 0, -1})});
+    V away = unit(V{-0.8f, -0.5f, 0.1f}), cap = tip - up * (0.012f * ramp(pull, 0, 0.4f)) + away * (0.05f * pull);
+    float gone = ramp(t, 0.85f, 1.25f);
+    cap = mix(mix(V{-0.05f, -0.15f, 0.05f}, cap, in), V{-0.055f, -0.15f, 0.05f}, gone);
+    s.grip[Left] = rod(Left, cap + up * 0.002f, up, V{0.73f, -0.31f, -0.6f}, 90, 52, 12);
+    s.grip[Left].wrap = 0.0045f;
+    if (gone < 0.98f) s.add(InjectorCap, {pull > 0 ? cap : tip, yz(up, V{0, 0, -1})});
+    s.view = {(20 * lowering + 5 * in * (1 - lowering)) * (1 - out) + 0.8f * press, 0, 0.6f * press};
+}
+
 Scene sceneAt(const Look& l, float t) {
     Scene s;
     s.mouth = l.mouth + V{0, 0.002f, 0.014f};
@@ -196,6 +217,7 @@ Scene sceneAt(const Look& l, float t) {
     case Roll: bandage(l, t, s); break;
     case Slats: splint(l, t, s); break;
     case KitBox: kit(l, t, s); break;
+    case Injector: inject(t, s); break;
     default: pills(l, t, s);
     }
     return s;
@@ -210,6 +232,8 @@ const char* file(Model m) {
     case Straps: return "straps";
     case PillBottle: return "pillbottle";
     case KitBox: return "kitbox";
+    case Injector: return "injector";
+    case InjectorCap: return "injectorcap";
     default: return nullptr;
     }
 }
@@ -224,6 +248,8 @@ std::vector<Finish> finish(Model m) {
     case Straps: return {dark, steel};
     case PillBottle: return {{{0.72f, 0.3f, 0.05f}, 0, 0.8f}, white, {{0.2f, 0.42f, 0.5f}, 0, 0.35f}};
     case KitBox: return {{{0.08f, 0.36f, 0.2f}, 0, 0.45f}, white, {{0.05f, 0.05f, 0.055f}, 0, 0.4f}, steel};
+    case Injector: return {{{0.84f, 0.85f, 0.84f}, 0, 0.42f}, {{0.1f, 0.32f, 0.42f}, 0, 0.3f}, dark, {{0.55f, 0.66f, 0.68f}, 0, 0.9f}};
+    case InjectorCap: return {{{0.78f, 0.2f, 0.08f}, 0, 0.45f}};
     default: return {};
     }
 }

@@ -133,6 +133,7 @@ static void settle() {
     bool won = r.why == Why::Done;
     endQuest(won);
     retireCar();
+    releaseQuarry(won);
     tell(r.kind, resultText(r));
     notify(r);
     if (won) game::addCash((float)r.pay);
@@ -161,7 +162,7 @@ static void hostTick(const Frame& f, float dt) {
         board.offers.clear();
         if (board.active()) finish(board, Why::Cancelled);
     } else {
-        if (board.active() && !prepareCar(board.job)) finish(board, Why::Cancelled);
+        if (board.active() && (!prepareCar(board.job) || !prepareQuarry(board.job))) finish(board, Why::Cancelled);
         advance(board, lookAround(f, board.job), std::min(dt, 0.25f), dice);
     }
     tidyCars();
@@ -208,7 +209,7 @@ static void enter(const Frame& f) {
 
 static void leave() {
     inWorld = open = openable = false;
-    clearQuest(), clearPhone(), clearWorld(), clearShare();
+    clearQuest(), clearPhone(), clearWorld(), clearQuarry(), clearShare();
     std::lock_guard g(lock);
     actions.clear();
     shared = {}, mark = {};
@@ -276,7 +277,7 @@ static void demo() {
         begun = true;
         GetEnvironmentVariableA("LEET_JOBS", text, sizeof text);
         demoOnly = *text;
-        w.ownsCar = true, w.rank = 3, w.runners = {{1, {0, 90, 0}, false}};
+        w.ownsCar = w.people = true, w.rank = 3, w.runners = {{1, {0, 90, 0}, false}};
         board.done[0] = 14, board.done[1] = 5, board.done[2] = 8, board.missed[1] = 2, board.missed[2] = 3, board.best = {31, 38, 0};
         int seed = 0;
         for (int i = 0; i < 300 && board.offers.size() < 3; i++) advance(board, w, 15, [&](int n) { return (seed += 7) % std::max(1, n); });

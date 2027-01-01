@@ -59,6 +59,7 @@ const char* donorOf(const std::string& id);
 bool registerItem(const std::string& id, Object* definition);
 Object* makeListing(Object* shop, Object* listings, Object* hiddenBy, Object* item, const char* name);
 bool contentOpen();
+bool readyForFriends();
 
 std::string idOf(Object* instance);
 void savesEnter(bool host);

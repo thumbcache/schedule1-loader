@@ -5,22 +5,25 @@
 #include <vector>
 
 namespace jobs {
-enum class Kind { Delivery, Repo, Race };
-inline constexpr int kinds = 3;
+enum class Kind { Delivery, Repo, Race, Hunt };
+inline constexpr int kinds = 4;
 enum class Why { Done, Late, Lost, Wrecked, GaveUp, Cancelled };
 enum DeliveryStage { Collect, Deliver };
 enum RepoStage { FindCar, BringCar, LeaveCar };
 enum RaceStage { ToLine, Countdown, Running };
+enum HuntStage { FindThem, CatchThem };
 
 struct Point { float x = 0, y = 0, z = 0; };
 struct Place { const char* name; Point at; float yaw = 0; };
 struct Track { const char* name; std::vector<Point> marks; float length; };
 struct Car { const char *code, *name; int pay, rank; };
 struct Contact { const char *name, *role; };
+struct Runaway { const char *name, *deed; bool man; };
 
 extern const std::vector<Place> &places, &spots, &yards;
 extern const std::vector<Track>& tracks;
 extern const std::vector<Car>& cars;
+extern const std::vector<Runaway>& runaways;
 extern const Contact contacts[kinds];
 extern const char* const kindNames[kinds];
 
@@ -36,6 +39,8 @@ struct Job : Offer {
     float left = 0, spent = 0;
     bool full = false;
     uint64_t runner = 0;
+    Point trail;
+    float grip = 0;
 };
 struct Result {
     int id = 0;
@@ -55,11 +60,13 @@ struct Board {
 };
 struct Runner { uint64_t who = 0; Point at; bool inCar = false; };
 struct Target { bool known = false, alive = false, occupied = false, loaded = false; Point at; };
+struct Quarry { bool known = false, gone = false, down = false, dead = false; Point at; };
 struct World {
     std::vector<Runner> runners;
     Target car;
     int rank = 0, shares = 1;
-    bool ownsCar = false;
+    bool ownsCar = false, people = false;
+    Quarry quarry;
 };
 using Dice = std::function<int(int)>;
 

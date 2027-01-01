@@ -215,7 +215,7 @@ static Object* image(const std::string& file, bool data) {
 }
 
 Object* texture(const std::string& file) { return image(file, false); }
-Object* dataTexture(const std::string& file) { return image(file, true); }
+Object* dataTexture(const std::string& file) { return file.empty() ? nullptr : image(file, true); }
 
 static void setMap(Object* material, const char* name, Object* value) { il::call(material, "SetTexture", {il::str(name), value}, "String,Texture"); }
 static void setNumber(Object* material, const char* name, float value) { il::call(material, "SetFloat", {il::str(name), &value}, "String,Single"); }

@@ -198,7 +198,7 @@ static void reloading(Object* held, float slower) {
 
 static bool canTurn(const Frame& f) {
     return !f.covered && !f.paused && flag(f.camera, "<CanLook>k__BackingField") && !flag(f.camera, "<transformOverriden>k__BackingField") && !flag(f.camera, "<FreeCamEnabled>k__BackingField") &&
-           !flag(f.camera, "<ViewingAvatar>k__BackingField") && !il::get<Object*>(f.camera, "focusRoutine", nullptr) && il::get<int>(f.camera, "<CameraMode>k__BackingField", 0) == 0;
+           !flag(f.camera, "<ViewingAvatar>k__BackingField") && !game::focusing(f.camera) && il::get<int>(f.camera, "<CameraMode>k__BackingField", 0) == 0;
 }
 
 static void turnView(const Frame& f, Swing want) {

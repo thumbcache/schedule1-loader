@@ -15,7 +15,7 @@ struct Server : Rules {
     std::map<uint64_t, std::string> allowed, banned;
 };
 struct Slot { bool used = false; std::string name; float worth = 0; std::string world; };
-struct Found { uint64_t lobby = 0; std::string host, name, rules; int players = 0, limit = 4; };
+struct Found { uint64_t lobby = 0; std::string host, name, rules; int players = 0, limit = 4; std::string mod, room; bool full = false; };
 struct Contact { uint64_t id = 0; std::string name; };
 
 void load();
@@ -33,6 +33,10 @@ std::vector<Found> found();
 std::vector<Contact> contacts();
 void invite();
 void kick(uint64_t id);
+void start();
+void cancelJoin();
+void retryJoin();
+void dismissJoin();
 void ban(uint64_t id, const std::string& name);
 
 bool open();

@@ -64,7 +64,7 @@ static void row(Panel& s, int i, Answer& out) {
         buttons(s, i, p, w, out);
     }
     d->PushClipRect(p, {p.x + w - 8 * G, p.y + h}, true);
-    ui::write({p.x + 12 * G, p.y + 47 * G}, s.loading ? "Looking through your clothes." : r.line.c_str(), 12, ui::tone(0xA8A8A8));
+    ui::write({p.x + 12 * G, p.y + 47 * G}, s.loading ? "Looking through your clothes." : r.line.c_str(), 12, ui::tone(0xBCBCBC));
     d->PopClipRect();
     ImGui::SetCursorScreenPos({p.x, p.y + h + 5 * G});
     ImGui::Dummy({1, 0});

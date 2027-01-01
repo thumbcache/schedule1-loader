@@ -111,4 +111,52 @@ inline std::vector<float> crunchSound(uint32_t seed) {
     addClinks(out, dice, 10, 0, 0.2f, 1, 3200, 9000, 0.12f, 0.008f);
     return finish(std::move(out), 1.3f);
 }
+
+inline void addKnock(std::vector<float>& out, cut::Dice& dice, float at, float loud, float pitch, float fade) {
+    static constexpr float over[] = {1, 1.72f, 2.61f, 3.9f}, share[] = {1, 0.55f, 0.32f, 0.16f};
+    for (int k = 0; k < 4; k++) addPing(out, dice, {at, loud * share[k] * 0.6f, pitch * over[k] * dice.range(0.95f, 1.05f), fade / (1 + 0.6f * k)});
+    addWash(out, dice, {at, loud * 0.8f, 0.006f, 0.06f});
+    addWash(out, dice, {at, loud * 0.35f, 0.022f, 0.04f});
+}
+
+inline std::vector<float> knockSound(uint32_t seed) {
+    cut::Dice dice(seed);
+    auto out = silence(0.4f);
+    addKnock(out, dice, 0, 1, dice.range(118, 150), 0.045f);
+    addKnock(out, dice, dice.range(0.02f, 0.035f), 0.3f, dice.range(210, 290), 0.02f);
+    return finish(std::move(out), 1.5f);
+}
+
+inline std::vector<float> splinterSound(uint32_t seed) {
+    cut::Dice dice(seed);
+    auto out = silence(1.1f);
+    addKnock(out, dice, 0, 1.2f, dice.range(95, 125), 0.06f);
+    for (int i = 0; i < 26; i++) {
+        float at = 0.42f * dice.unit() * dice.unit();
+        addWash(out, dice, {at, dice.range(0.3f, 1.1f) * (1 - at), dice.range(0.002f, 0.012f), dice.range(0.08f, 0.35f)});
+    }
+    for (int i = 0; i < 5; i++) addKnock(out, dice, 0.05f + 0.5f * dice.unit(), dice.range(0.2f, 0.5f), dice.range(180, 520), 0.025f);
+    return finish(std::move(out), 1.7f);
+}
+
+inline std::vector<float> thumpSound(uint32_t seed) {
+    cut::Dice dice(seed);
+    auto out = silence(0.6f);
+    addKnock(out, dice, 0, 1, dice.range(140, 190), 0.05f);
+    addKnock(out, dice, dice.range(0.06f, 0.1f), 0.5f, dice.range(170, 240), 0.035f);
+    addKnock(out, dice, dice.range(0.15f, 0.2f), 0.22f, dice.range(190, 260), 0.03f);
+    return finish(std::move(out), 1.4f);
+}
+
+inline std::vector<float> ripSound(uint32_t seed) {
+    cut::Dice dice(seed);
+    auto out = silence(0.55f);
+    addWash(out, dice, {0, 0.7f, 0.03f, 0.07f});
+    for (int i = 0; i < 90; i++) {
+        float at = 0.3f * dice.unit();
+        addWash(out, dice, {at, dice.range(0.1f, 0.5f) * (1 - 2 * at), dice.range(0.001f, 0.005f), dice.range(0.1f, 0.45f)});
+    }
+    addWash(out, dice, {0.05f, 0.4f, 0.09f, 0.3f});
+    return finish(std::move(out), 1.3f);
+}
 }

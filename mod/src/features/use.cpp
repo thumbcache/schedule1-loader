@@ -1,3 +1,4 @@
+#include "game.hpp"
 #include "drugs_model.hpp"
 #include "goods.hpp"
 #include "il2cpp.hpp"
@@ -6,12 +7,16 @@
 #include "servers.hpp"
 #include "style.hpp"
 #include "use_models.hpp"
+#include "use_options.hpp"
 #include "use_play.hpp"
 #include "use_stage.hpp"
 #include "use_swig.hpp"
 #include "use_treat.hpp"
 #include "swig.hpp"
+#include "toll.hpp"
 #include <atomic>
+#include <map>
+#include <random>
 
 namespace use {
 struct Order {
@@ -24,6 +29,7 @@ struct Product {
     void* native = nullptr;
     substances::Dose dose;
     float delay = 0;
+    int choice = 0;
     bool dressed = false;
 };
 enum Block { Free, Soft, Hard };
@@ -104,7 +110,7 @@ static bool overridden(Object* c) {
     return false;
 }
 
-static bool canLook(Object* c) { return il::get<bool>(c, "<CanLook>k__BackingField", false) && !overridden(c) && !il::get<Object*>(c, "focusRoutine", nullptr); }
+static bool canLook(Object* c) { return il::get<bool>(c, "<CanLook>k__BackingField", false) && !overridden(c) && !game::focusing(c); }
 
 static void cleanSaved(Object* c) {
     V ahead = turn(il::get<Q>(c, "cameraLocalRot_PriorOverride", Q{}), V{0, 0, 1});
@@ -146,7 +152,7 @@ static void finish(bool armsTaken) {
 static bool holdsWeapon(Object* held) { return held && il::isA(held, il::cls("ScheduleOne.Equipping", "Equippable_AvatarViewmodel")); }
 
 static Block blocked(const Frame& f, Object* held) {
-    if (f.gun || holdsWeapon(held) || f.paused) return Hard;
+    if (f.gun || holdsWeapon(held) || f.paused || toll::down()) return Hard;
     for (const char* state : {"get_IsInVehicle", "get_IsArrested", "get_IsUnconscious", "get_IsSleeping", "get_IsRagdolled"})
         if (flag(f.player, state)) return Hard;
     Object* health = il::get<Object*>(f.player, "Health", nullptr);
@@ -156,6 +162,16 @@ static Block blocked(const Frame& f, Object* held) {
     return Free;
 }
 
+static std::string why(const Frame& f, Object* held) {
+    std::string out;
+    auto add = [&](bool on, const char* name) { if (on) out += std::string(out.empty() ? "" : ", ") + name; };
+    add(f.gun || holdsWeapon(held), "weapon"), add(f.paused, "paused"), add(f.covered, "menu"), add(toll::down(), "down");
+    for (const char* state : {"get_IsInVehicle", "get_IsArrested", "get_IsUnconscious", "get_IsSleeping", "get_IsRagdolled", "get_IsTased", "get_IsSkating"}) add(flag(f.player, state), state + 6);
+    add(!il::get<bool>(f.camera, "<CanLook>k__BackingField", false), "no look"), add(overridden(f.camera), "camera taken");
+    add(il::value(il::call(f.camera, "get_ActiveUIElementCount"), 0) > 0, "screen open");
+    return out.empty() ? "nothing" : out;
+}
+
 static std::string trayFor() {
     std::vector<std::string> ids;
     for (Object* slot : carried(inventoryOf()))
@@ -163,9 +179,15 @@ static std::string trayFor() {
     return goods::pickTray(ids, goods::chosenTray());
 }
 
+static float waiting = -1;
+
 static bool begin(const substances::Dose& dose) {
     Look look = lookFor(dose);
     if (look.way == substances::Way::Snort && !demoing) look.tray = trayFor();
+    static std::minstd_rand dice{std::random_device{}()};
+    static std::map<int, int> last;
+    auto [before, first] = last.try_emplace((int)look.way, (int)(dice() % looks));
+    look.style = before->second = first ? before->second : (before->second + 1 + (int)(dice() % (looks - 1))) % looks;
     drugs::Model model;
     bool known = !demoing && drugs::modelOf(dose.item, model);
     bool worn = known && wear(look, model.mesh, {model.r, model.g, model.b});
@@ -174,6 +196,11 @@ static bool begin(const substances::Dose& dose) {
     begunSlot = demoing ? -1 : slotOf(inventoryOf());
     if (!demoing) stage::begin(play.look(), worn ? &model : nullptr);
     return true;
+}
+
+static substances::Way chosenWay(const substances::Dose& dose) {
+    static std::mt19937 dice(GetTickCount());
+    return smokeWay(dose, options::smoke(), std::uniform_real_distribution<float>(0, 1)(dice));
 }
 
 static int drugOf(Object* item) {
@@ -197,6 +224,8 @@ static void learnProduct(Object* held) {
     const substances::Dose* known = substances::doseOf(id);
     product.dose = known ? *known : usual(drugOf(item), id);
     product.dose.item = id;
+    product.choice = options::smoke();
+    product.dose.way = chosenWay(product.dose);
     product.dressed = supported(product.dose.way) && stage::hooked();
     float prepare = il::get<float>(animation, "<PrepareDuration>k__BackingField", 1.5f);
     if (product.dressed) {
@@ -211,9 +240,23 @@ static void learnProduct(Object* held) {
 
 static Object* productHeld(Object* held) {
     if (!held || !il::isA(held, il::cls("ScheduleOne.Product", "Product_Equippable"))) return nullptr;
-    if (il::nativePtr(held) != product.native) product.native = nullptr;
+    bool changed = !tracker.active() && product.choice != options::smoke();
+    if (il::nativePtr(held) != product.native || changed) product.native = nullptr;
     if (!product.native) learnProduct(held);
     return product.native ? held : nullptr;
+}
+
+static void startLate(const Frame& f, Object* held, Block block) {
+    if (waiting < 0) return;
+    if (!tracker.active() || play.active()) return void(waiting = -1);
+    if (block == Free) {
+        if (waiting > 0) logf("use: the clip starts %.2f s late", waiting);
+        waiting = -1;
+        return void(begin(following));
+    }
+    if ((waiting += f.dt) < 1.5f) return;
+    waiting = -1;
+    logf("use: no clip for %s, held up by %s", following.item.c_str(), why(f, held).c_str());
 }
 
 static void follow(const Frame& f, Object* held, Block block) {
@@ -225,12 +268,14 @@ static void follow(const Frame& f, Object* held, Block block) {
     bool wanted = tracker.active() || seen.held > 0 || seen.busy;
     seen.left = wanted ? countOf(f.inventory, following.item) : 0;
     auto event = tracker.see(seen, followDelay, f.dt);
-    if (event == Tracker::Begin && product.dressed && block == Free) begin(following);
+    if (event == Tracker::Begin && product.dressed) waiting = 0;
+    startLate(f, held, block);
     if (event == Tracker::Cancel && !order.own) play.cancel();
     if (event == Tracker::Done) {
         static bool told;
         if (!told) told = true, logf("use: %s hits", following.item.c_str());
         substances::hit(following);
+        product.native = nullptr;
     }
     if (p && play.active() && !tracker.active()) il::write(p, "mouseUp", false);
     busy = play.active() || tracker.active();
@@ -259,9 +304,9 @@ static void shortenGameWait(Object* p) {
 
 static void shortcuts(const Frame& f, Object* held) {
     bool skip = pushed(f, 0), stop = pushed(f, 1);
-    bool early = play.preparing(), game = tracker.active(), waiting = game && held && il::get<bool>(held, "consumingInProgress", false);
-    hint = early && (!game || waiting) ? 1.f : 0.f;
-    if (!early || (game && !waiting)) return;
+    bool early = play.preparing(), game = tracker.active(), consuming = game && held && il::get<bool>(held, "consumingInProgress", false);
+    hint = early && (!game || consuming) ? play.steady() ? 2.f : 1.f : 0.f;
+    if (!early || (game && !consuming)) return;
     if (stop) {
         if (game) il::call(f.inventory, "Reequip");
         return play.cancel();
@@ -300,9 +345,7 @@ static void swallowed() {
     int left = swallow.take ? swallow.take() : -1;
     if (left < 0) return swigger.cancel();
     swigger.leftNow(left);
-    substances::Dose dose = swallow.dose;
-    dose.amount *= std::min(1 + 0.12f * (swigger.gulps() - 1), 1.6f);
-    substances::hit(dose);
+    substances::hit(swallow.dose);
 }
 
 static void swig(const Frame& f, Object* held, Block block) {
@@ -331,6 +374,7 @@ static void tick(const Frame& f) {
     stage::eye(f.camera);
     open = block == Free && f.focused;
     follow(f, held, block);
+    if (product.native && !play.landed()) toll::holding(&product.dose);
     if (play.active()) advance(f, held, block);
     else if (swigger.active()) swig(f, held, block);
     busy = play.active() || swigger.active() || tracker.active();
@@ -338,7 +382,7 @@ static void tick(const Frame& f) {
 
 static void leave() {
     finish(false);
-    tracker.forget();
+    tracker.forget(), waiting = -1;
     product.object.set(nullptr), product.native = nullptr;
     camera.set(nullptr);
     stage::leave();
@@ -351,7 +395,9 @@ static void draw() {
     shown = std::clamp(shown + (hint > 0 ? 1.f : -1.f) * io.DeltaTime * 5, 0.f, 1.f);
     if (shown <= 0) return;
     ui::G = servers::uiScale(io.DisplaySize.y);
-    const char* text = "Left click to skip     Right click to put it away";
+    static bool plain;
+    if (float now = hint; now > 0) plain = now > 1;
+    const char* text = plain ? "Right click to put it away" : "Left click to skip     Right click to put it away";
     ImVec2 size = ui::measure(text, 14), at{(io.DisplaySize.x - size.x) / 2, io.DisplaySize.y - 128 * ui::G};
     ImDrawList* d = ImGui::GetForegroundDrawList();
     d->AddText(ui::semi, ui::em(14), {at.x + ui::G, at.y + ui::G}, ui::tone(0, 0.7f * shown), text);
@@ -375,8 +421,10 @@ bool consume(const Dose& dose, std::function<void()> taken) {
     if (!open || consuming() || !supported(dose.way)) return false;
     Object* inventory = demoing ? nullptr : inventoryOf();
     if (!demoing && (!inventory || (!dose.item.empty() && !slotWith(inventory, dose.item)))) return false;
-    if (!begin(dose)) return false;
-    order = {dose, std::move(taken), true};
+    Dose chosen = dose;
+    chosen.way = chosenWay(dose);
+    if (!begin(chosen)) return false;
+    order = {chosen, std::move(taken), true};
     return true;
 }
 bool consuming() { return use::busy; }
@@ -396,9 +444,12 @@ bool drinking() { return use::swigger.active(); }
 
 extern const Module useModule;
 const Module useModule = {
-    .name = "Use",
+    .name = "Smoking",
+    .load = use::options::load,
+    .save = use::options::save,
     .tick = use::tick,
     .leave = use::leave,
     .draw = use::draw,
+    .settings = use::options::settings,
     .demo = use::demo,
 };

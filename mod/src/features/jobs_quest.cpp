@@ -107,7 +107,7 @@ static bool fill(const Job& job, Object* source, Object* shelf) {
 }
 
 static std::string titleOf(const Job& j) {
-    bool timed = (j.kind == Kind::Delivery && j.stage == Deliver) || j.kind == Kind::Repo || (j.kind == Kind::Race && j.stage == Running);
+    bool timed = (j.kind == Kind::Delivery && j.stage == Deliver) || j.kind == Kind::Repo || (j.kind == Kind::Hunt && j.stage == CatchThem) || (j.kind == Kind::Race && j.stage == Running);
     return kindNames[(int)j.kind] + (timed ? " (" + clock(j.left) + ")" : std::string());
 }
 

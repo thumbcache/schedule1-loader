@@ -1,6 +1,9 @@
-#include "glass_break.hpp"
+#include "boards_world.hpp"
 #include "module.hpp"
 #include "style.hpp"
+#include "places.hpp"
+#include "lamps.hpp"
+#include "locks_world.hpp"
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -37,6 +40,8 @@ static struct {
     std::deque<std::string> asks;
     int turn = 0;
     std::map<uint64_t, int> heard;
+    boards::Clock clock;
+    bool steady = false;
 } world;
 
 static bool running() { return world.active && enabled && (world.host || world.allowed) && !data().groups.empty(); }
@@ -48,11 +53,13 @@ static void load() {
     for (std::string line; std::getline(f, line);) {
         if (line.rfind("enabled=", 0) == 0) enabled = line[8] == '1';
         if (line.rfind("shards=", 0) == 0) amount = std::clamp(std::atoi(line.c_str() + 7), 0, 2);
+        if (line.rfind("boards=", 0) == 0) boardOptions.on = line[7] == '1';
+        if (line.rfind("days=", 0) == 0) boardOptions.days = std::clamp(std::atoi(line.c_str() + 5), 1, boards::mostDays);
     }
 }
 static void save() {
     std::ofstream f(optionFile());
-    f << "enabled=" << (enabled ? 1 : 0) << "\nshards=" << amount << '\n';
+    f << "enabled=" << (enabled ? 1 : 0) << "\nshards=" << amount << "\nboards=" << (boardOptions.on ? 1 : 0) << "\ndays=" << boardOptions.days << '\n';
 }
 
 static int shardCount(const Flat& flat, float away) {
@@ -61,12 +68,12 @@ static int shardCount(const Flat& flat, float away) {
     return (int)std::clamp(most[amount] * size * (1 - 0.6f * std::clamp((away - 10) / 50, 0.f, 1.f)), 8.f, 110.f);
 }
 
-static bool blocked(Vec3 a, Vec3 b) {
+bool blocked(Vec3 a, Vec3 b) {
     int mask = solid, triggers = 1;
     return il::value(il::callStatic(engineClass("Physics"), "Linecast", {&a, &b, &mask, &triggers}, "Vector3,Vector3,Int32"), false);
 }
 
-static std::vector<Object*> around(Vec3 at, Vec3 half, Quat turn, int mask) {
+std::vector<Object*> around(Vec3 at, Vec3 half, Quat turn, int mask) {
     int triggers = 1;
     return il::array(il::callStatic(engineClass("Physics"), "OverlapBox", {&at, &half, &turn, &mask, &triggers}));
 }
@@ -236,9 +243,18 @@ static void show(Body& b, int site, Vec3 push, float force) {
     } else if (away < 70) play(!s.holes.empty() && s.holes.back().shot ? Noise::Hole : Noise::Crack, at, std::min(1.f, 0.45f + 0.2f * s.holes.size()), size);
 }
 
+static void tornDown(Body& b, int site, Vec3 push) {
+    Site& s = b.sites[site];
+    b.stale = true;
+    Vec3 at = frameOf(b, s.owner).out(s.flat.at(s.hit));
+    float size = std::sqrt(std::max(cut::area(s.flat.rim), 0.001f));
+    if (touching(at) < 90) play(wooden(s) ? Noise::Splinter : Noise::Rip, at, wooden(s) ? 1.f : 0.75f, size);
+    if (touching(at) < 60) dropBoards(b, site, push);
+}
+
 static bool strike(Body& b, int site, cut::P at, float strength, Vec3 push, float force, bool mine, bool shot = false) {
     Site& s = b.sites[site];
-    bool changed = strain(s, at, strength, shot);
+    bool covered = s.state == Boarded, changed = strain(s, at, strength, shot);
     if (!world.host) {
         s.guessed = GetTickCount();
         Hole hole{cut::settle(s.flat.rim, at), 0, 0, shot};
@@ -246,14 +262,15 @@ static bool strike(Body& b, int site, cut::P at, float strength, Vec3 push, floa
         ask(b, site, hole, strength);
     }
     if (!changed) {
+        if (covered) play(Noise::Knock, frameOf(b, s.owner).out(s.flat.at(cut::settle(s.flat.rim, at))), wooden(s) ? 0.8f : 0.45f, wooden(s) ? 1.f : 0.3f);
         if (s.state == Cracked) play(shot ? Noise::Hole : Noise::Crack, frameOf(b, s.owner).out(s.flat.at(cut::settle(s.flat.rim, at))), 0.5f);
         return false;
     }
-    s.since = world.minutes;
-    show(b, site, push, force);
+    s.since = world.minutes, s.shut = false;
+    covered ? tornDown(b, site, push) : show(b, site, push, force);
     if (mine && s.state == Broken && !ownPlace(b, frameOf(b, s.owner).out(s.flat.at(s.hit)))) witnessed();
     static bool told;
-    if (!told) told = true, logf("glass: first pane %s, group %d", s.state == Broken ? "shattered" : "cracked", b.group);
+    if (!told) told = true, logf("glass: first pane %s, group %d", covered ? "opened again" : s.state == Broken ? "shattered" : "cracked", b.group);
     return s.state == Broken;
 }
 
@@ -270,27 +287,66 @@ static void shoot(Vec3 start, Vec3 way, float range) {
         Vec3 at = start + way * f.farness;
         float slack = std::min(fixture ? 0.3f : 0.7f, f.farness);
         if (length(at - clear) > slack && blocked(clear, at - way * slack)) return;
+        bool covered = s.state == Boarded;
         if (s.state != Broken) {
             if (!mine && GetTickCount() - s.asked < 1500) return;
             if (!mine) s.foreign = GetTickCount();
             strike(*f.body, f.site, f.at, strength, way, 2.6f + 1.9f * std::min(strength, 1.3f), mine, true);
         }
-        if (!open) return;
+        if (!open || covered) return;
         openFor(at, turned(frameOf(*f.body, s.owner).turn, s.flat.n));
         clear = at + way * 0.05f;
     }
 }
 
-static void swing(float range, float strength, bool blunt) {
+static void swing(float range, float strength, bool blunt, bool fist = false) {
     if (dot(world.look, world.look) < 0.5f) return;
     for (auto& f : trace(world.eye, world.look, range + 0.25f)) {
         Site& s = f.body->sites[f.site];
         if (s.state == Broken) continue;
         Vec3 at = world.eye + world.look * f.farness;
         float slack = std::min(0.35f, f.farness);
-        if (!blocked(world.eye, at - world.look * slack)) strike(*f.body, f.site, f.at, strength, world.look, blunt ? 3.4f : 2.4f, true);
+        if (blocked(world.eye, at - world.look * slack)) return;
+        if (fist && s.state == Boarded && wooden(s)) play(Noise::Knock, at, 0.5f);
+        else strike(*f.body, f.site, f.at, strength, world.look, blunt ? 3.4f : 2.4f, true);
         return;
     }
+}
+
+static bool reachable(const Found& f, Vec3 way) {
+    Vec3 at = world.eye + way * f.farness;
+    return !blocked(world.eye, at - way * std::min(0.35f, f.farness));
+}
+
+static bool upright(Body& b, const Site& s) { return std::abs(turned(frameOf(b, s.owner).turn, s.flat.n).y) < 0.75f; }
+
+static bool strangersCar(const Body& b) { return b.group < 0 && il::isA(b.thing.object, il::cls("ScheduleOne.Vehicles", "LandVehicle")) && !il::get<bool>(b.thing.object, "<IsPlayerOwned>k__BackingField", false); }
+
+Target aimed(float range) {
+    Target t;
+    if (!running() || dot(world.look, world.look) < 0.5f) return t;
+    for (auto& f : trace(world.eye, world.look, range)) {
+        Site& s = f.body->sites[f.site];
+        bool car = strangersCar(*f.body);
+        if (s.state == Broken) return t;
+        if (s.state == Boarded || !(s.pane->flags & Breakable) || (!car && f.body->group < 0) || !upright(*f.body, s) || !reachable(f, world.look)) return t;
+        Vec3 out = turned(frameOf(*f.body, s.owner).turn, s.flat.n);
+        return {true, car, f.body->group, world.eye + world.look * f.farness, dot(out, world.look) > 0 ? out * -1.f : out};
+    }
+    return t;
+}
+
+bool smash(Vec3 at) {
+    Vec3 way = at - world.eye;
+    float away = length(way);
+    if (!running() || away < 0.01f || away > 3) return false;
+    way = way * (1 / away);
+    for (auto& f : trace(world.eye, way, away + 0.3f)) {
+        Site& s = f.body->sites[f.site];
+        if (s.state == Broken) continue;
+        return s.state != Boarded && reachable(f, way) && strike(*f.body, f.site, f.at, 3, way, 3.2f, true);
+    }
+    return false;
 }
 
 using TrailFn = void (*)(Object*, Vec3*, Vec3*, float, float, int, Method*);
@@ -302,10 +358,14 @@ static BlastFn originalBlast;
 
 static void onTrail(Object* self, Vec3* start, Vec3* way, float speed, float range, int mask, Method* m) {
     if (running()) shoot(*start, *way, range);
+    places::shot(*start, *way, range);
+    lamps::shot(*start, *way, range);
+    locks::shot(*start, *way, range);
     originalTrail(self, start, way, speed, range, mask, m);
 }
 
 static void onMelee(Object* self, float power, Method* m) {
+    lamps::blow(world.eye, world.look, il::get<float>(self, "Range", 1.25f));
     if (running()) {
         float low = il::get<float>(self, "MinDamage", 10.f), high = il::get<float>(self, "MaxDamage", 30.f);
         bool blunt = il::get<int>(self, "ImpactType", 1) == 1;
@@ -315,7 +375,7 @@ static void onMelee(Object* self, float power, Method* m) {
 }
 
 static void onPunch(Object* self, float power, Method* m) {
-    if (running()) swing(1.25f, fistStrength(power), false);
+    if (running()) swing(1.25f, fistStrength(power), false, true);
     originalPunch(self, power, m);
 }
 
@@ -323,6 +383,7 @@ static void onBlast(Object* self, Vec3* origin, float* blast, Method* m) {
     Vec3 from = *origin;
     float radius = std::clamp(blast[0], 0.f, 30.f);
     originalBlast(self, origin, blast, m);
+    lamps::blast(from, radius);
     if (!running() || !world.host) return;
     auto& groups = data().groups;
     for (int i = 0; i < (int)groups.size() && world.late.size() < 60; i++) {
@@ -349,24 +410,6 @@ static void hook() {
     one("melee", il::method(il::cls("ScheduleOne.Equipping", "Equippable_MeleeWeapon"), "ExecuteHit", 1), (void*)onMelee, (void**)&originalMelee);
     one("punch", il::method(il::cls("ScheduleOne.Combat", "PunchController"), "ExecuteHit", 1), (void*)onPunch, (void**)&originalPunch);
     one("explosion", il::method(il::cls("ScheduleOne.Combat", "Explosion"), "Initialize", 2), (void*)onBlast, (void**)&originalBlast);
-}
-
-static Quat facing(Vec3 u, Vec3 v, Vec3 n) {
-    float trace = u.x + v.y + n.z;
-    if (trace > 0) {
-        float s = std::sqrt(trace + 1) * 2;
-        return {(v.z - n.y) / s, (n.x - u.z) / s, (u.y - v.x) / s, s / 4};
-    }
-    if (u.x > v.y && u.x > n.z) {
-        float s = std::sqrt(1 + u.x - v.y - n.z) * 2;
-        return {s / 4, (v.x + u.y) / s, (n.x + u.z) / s, (v.z - n.y) / s};
-    }
-    if (v.y > n.z) {
-        float s = std::sqrt(1 + v.y - u.x - n.z) * 2;
-        return {(v.x + u.y) / s, s / 4, (n.y + v.z) / s, (n.x - u.z) / s};
-    }
-    float s = std::sqrt(1 + n.z - u.x - v.y) * 2;
-    return {(n.x + u.z) / s, (n.y + v.z) / s, s / 4, (u.y - v.x) / s};
 }
 
 static void listNear() {
@@ -433,19 +476,30 @@ static void repair() {
     if (GetTickCount() - last < 1500) return;
     last = GetTickCount();
     std::erase_if(bodies(), [](auto& b) { return b->group < 0 && !il::alive(b->thing.object); });
-    if (!world.host) return;
-    int fixed = 0;
+    if (!world.host || !world.steady) return;
+    int fixed = 0, closed = 0;
+    boards::Rules rules{boardOptions.on, boardOptions.days};
+    std::vector<Eye> eyes;
     for (auto& b : bodies())
-        for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
+        for (int i = 0; i < (int)b->sites.size() && !b->failed && fixed + closed < 8; i++) {
             Site& s = b->sites[i];
-            int old = world.minutes - s.since;
-            if (s.state == Whole || (old >= 0 && old < dayLong)) continue;
-            bool nearness = touching(frameOf(*b, s.owner).out(s.flat.origin)) < 18;
-            if (nearness && old >= 0 && old < dayLong + 240) continue;
-            mendPane(*b, i);
-            if (++fixed >= 6) return;
+            if (s.state == Whole) continue;
+            boards::Pane pane{(boards::Kind)s.kind, (boards::Stage)s.state, s.since, s.shut};
+            boards::settle(pane, world.minutes);
+            boards::Moment moment{world.minutes, s.state != Broken || keeperIn(s), false};
+            boards::notice(pane, moment);
+            s.since = pane.since, s.shut = pane.shut;
+            if (!boards::due(pane, moment, rules)) continue;
+            if (pane.kind == boards::Kind::Thing) {
+                if (touching(frameOf(*b, s.owner).out(s.flat.origin)) < 18 && world.minutes - s.since < dayLong + 240) continue;
+            } else {
+                if (eyes.empty()) eyes = watchers(world.sight, world.player.object);
+                if (!eyes.empty() && watched(*b, i, eyes)) continue;
+            }
+            if (boards::next(pane, moment, rules) == boards::Stage::Boarded) board(*b, i), s.since = world.minutes, closed++;
+            else mendPane(*b, i), fixed++;
         }
-    if (fixed) logf("glass: %d panes repaired after a day", fixed);
+    if (fixed || closed) logf("glass: %d windows boarded, %d whole again", closed, fixed);
 }
 
 static Class* cLobbies() { return il::cls("Steamworks", "SteamMatchmaking"); }
@@ -468,9 +522,9 @@ static void publish(uint64_t lobby) {
             for (auto& b : bodies())
                 for (int i = 0; i < (int)b->sites.size() && !b->failed; i++) {
                     const Site& s = b->sites[i];
-                    if (s.state == Whole || s.holes.size() <= turn || (b->group < 0 && (b->id < 0 || i > 63)) || (turn && s.state == Broken)) continue;
-                    const Hole& hole = s.state == Broken ? s.holes.back() : s.holes[turn];
-                    std::string one = markOf(*b, i, hole, s.state == Broken ? 'b' : hole.shot ? 'h' : 'c');
+                    if (s.state == Whole || s.holes.size() <= turn || (b->group < 0 && (b->id < 0 || i > 63)) || (turn && s.state >= Broken)) continue;
+                    const Hole& hole = s.state >= Broken ? s.holes.back() : s.holes[turn];
+                    std::string one = markOf(*b, i, hole, s.state == Boarded ? 'd' : s.state == Broken ? 'b' : hole.shot ? 'h' : 'c');
                     if (text.size() + one.size() < listRoom) text += one;
                 }
     }
@@ -511,21 +565,23 @@ static void receive(uint64_t lobby) {
         if (!b) continue;
         b->built = GetTickCount();
         Told& told = listed[{b, site}];
-        if (m.state == 'b') told.state = Broken, told.holes.clear();
+        if (m.state == 'b' || m.state == 'd') told.state = m.state == 'b' ? Broken : Boarded, told.holes.clear();
         if (told.holes.size() < mostHoles) told.holes.push_back({unsqueeze(b->sites[site].flat.rim, m.x, m.y), m.x, m.y, m.state == 'h'});
     }
     for (auto& [place, told] : listed) {
         auto [b, site] = place;
         Site& s = b->sites[site];
         bool guessing = s.guessed && GetTickCount() - s.guessed < 8000, more = told.holes.size() > s.holes.size();
-        if (s.state == Broken && (told.state == Broken || guessing)) continue;
+        if (s.state >= Broken && (told.state == s.state || (s.state == Broken && guessing))) continue;
         if (s.state == Cracked && told.state == Cracked && (sameHoles(s.holes, told.holes) || (guessing && !more))) continue;
         if (++changed > 24) continue;
-        bool loud = told.state == Broken || more;
+        bool loud = told.state == Broken || more, covered = s.state == Boarded;
         s.state = told.state, s.holes = std::move(told.holes), s.hit = s.holes.back().at;
         s.strain = toughness(s) * (s.state == Broken ? 1.f : std::min(0.85f, 0.3f * s.holes.size()));
         Vec3 out = turned(frameOf(*b, s.owner).turn, s.flat.n);
-        if (world.synced && loud) show(*b, site, out * -1, 3);
+        if (s.state == Boarded) board(*b, site);
+        else if (world.synced && covered && s.state == Broken) tornDown(*b, site, out * -1);
+        else if (world.synced && loud) show(*b, site, out * -1, 3);
         else b->stale = true;
     }
     world.synced |= allowed && changed <= 24;
@@ -607,6 +663,7 @@ static void readClock() {
     last = GetTickCount();
     Object* time = il::singleton(il::cls("ScheduleOne.GameTime", "TimeManager"));
     if (time) world.minutes = il::value(il::call(time, "GetTotalMinSum"), world.minutes);
+    world.steady = world.steady ? time != nullptr : world.clock.read(world.minutes);
 }
 
 static void begin(bool host) {
@@ -637,6 +694,7 @@ static void wipe() {
         if (!b->failed) mend(*b);
     forget();
     clearShards();
+    clearBoards();
 }
 
 static void leave() {
@@ -644,6 +702,9 @@ static void leave() {
     closeAgain();
     forget();
     clearShards();
+    clearBoards();
+    closeBoardBook();
+    world.clock = {}, world.steady = false;
     quiet();
     world.camera.set(nullptr), world.player.set(nullptr);
     for (auto& f : world.furniture) f.object.set(nullptr), f.transform.set(nullptr);
@@ -676,6 +737,7 @@ static void tick(const Frame& f) {
     }
     readClock();
     listFurniture();
+    if (world.host) restoreBoards(world.base);
     for (int i = 0; i < 2 && !world.late.empty(); i++) {
         Late l = world.late.front();
         world.late.pop_front();
@@ -686,6 +748,7 @@ static void tick(const Frame& f) {
     for (auto& b : bodies())
         if (b->stale && !b->failed) redraw(*b);
     fly(f.paused ? 0 : f.dt, world.sight);
+    tendBoards(world.eye, f.paused ? 0 : f.dt);
 }
 
 static void settings() {
@@ -694,7 +757,12 @@ static void settings() {
     if (ui::gameTick("Breakable glass", on)) enabled = on, dirty = true;
     int pick = amount;
     if (ui::gameDropdown("Glass shards", names, pick)) amount = std::clamp(pick, 0, 2), dirty = true;
-    ui::hintText("Windows, vehicle glass and cabinets crack and shatter. Repaired after a day. In a shared game the host decides.");
+    static const std::vector<std::string> days = {"1 day", "2 days", "3 days", "4 days", "5 days", "6 days", "7 days"};
+    bool boarding = boardOptions.on;
+    if (ui::gameTick("Broken windows get boarded up", boarding)) boardOptions.on = boarding, dirty = true;
+    int wait = boardOptions.days - 1;
+    if (boarding && ui::gameDropdown("New glass after", days, wait)) boardOptions.days = std::clamp(wait + 1, 1, boards::mostDays), dirty = true;
+    ui::hintText("Windows, vehicle glass and cabinets crack and shatter. Owners close broken windows with cardboard or wood until the new glass comes. In a shared game the host decides.");
 }
 }
 

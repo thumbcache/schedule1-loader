@@ -77,4 +77,6 @@ void page(std::string& note);
 int trialRevision();
 bool trial(std::vector<Object*>& clothes);
 void endTrial();
+bool wornPieces(std::vector<Piece>& out);
+void tryPieces(const std::vector<Piece>& pieces);
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "substances.hpp"
+#include "toll_core.hpp"
 #include <vector>
 
 namespace trips {
@@ -19,7 +19,7 @@ struct Screen {
     bool any() const;
 };
 struct Body {
-    float yaw = 0, pitch = 0, drift = 0, stumble = 0, speed = 1;
+    float yaw = 0, pitch = 0, speed = 1;
     float heart = 0, beat = 1;
     bool muffled = false;
 };
@@ -37,6 +37,8 @@ public:
     void take(const Dose& dose);
     void step(float dt);
     void clear();
+    void clearHits() { hits.clear(); }
+    void slept(float minutes);
     float level(Kind kind) const;
     float drunk() const;
     float hangover() const;
@@ -44,9 +46,11 @@ public:
     Screen screen(float strength, bool gentle) const;
     Body body(float strength, bool gentle) const;
     float now() const { return clock; }
+    toll::Loads loads;
 
 private:
     std::vector<Hit> hits;
-    float gut = 0, rush = 0, blood = 0, worst = 0, ache = 0, blackout = 0, blackRest = 0, clock = 0;
+    float blackout = 0, blackRest = 0, clock = 0;
 };
+void warn(Screen& screen, Body& body, const toll::Signs& signs, float strength, bool gentle);
 }

@@ -385,25 +385,30 @@ static void draw() {
         p = panel;
     }
     if (!p.shown || covered) return;
-    ImDrawList* d = ImGui::GetBackgroundDrawList();
-    ImVec2 screen = ImGui::GetIO().DisplaySize;
-    float w = 380 * G, h = 118 * G, x = (screen.x - w) / 2, y = screen.y * 0.62f;
-    d->AddRectFilled({x, y}, {x + w, y + h}, tone(0x000000, 0.82f), 6 * G);
-    auto line = [&](const std::string& text, float at, float px, unsigned color) {
-        d->AddText(semi, em(px), {x + (w - measure(text.c_str(), px).x) / 2, y + at * G}, tone(color), text.c_str());
-    };
+    G = servers::uiScale(ImGui::GetIO().DisplaySize.y);
+    float w = 392 * G, h = 126 * G;
+    Slot s = slot("fine", ui::Place::Lower, {w, h}, 85);
+    if (!s) return;
+    ImDrawList* d = hudBox(s);
+    float x = s.at.x, y = s.at.y, middle = x + w / 2;
     char about[64];
     snprintf(about, sizeof about, p.abv > 0 ? "Open drink, %.4g%% ABV" : "Open drink", p.abv);
-    line("Fine for drinking in public: $" + std::to_string(p.amount), 12, 18, 0xFFFFFF);
-    line(about, 38, 13, 0xA8A8A8);
-    auto button = [&](float left, const char* text, unsigned color) {
-        ImVec2 a{x + left * G, y + 62 * G}, b{a.x + 170 * G, a.y + 30 * G};
-        d->AddRectFilled(a, b, tone(color), 4 * G);
-        d->AddText(semi, em(14), {a.x + (170 * G - measure(text, 14).x) / 2, a.y + 6 * G}, tone(0xFFFFFF), text);
+    hudText(d, {middle, y + 22 * G}, "Fine for drinking in public: " + ui::money(p.amount), 18, 0xFFFFFF, 0.5f);
+    hudText(d, {middle, y + 45 * G}, about, 14, 0xBCBCBC, 0.5f);
+    auto button = [&](float left, const char* key, const char* text, unsigned color) {
+        ImVec2 a{x + left * G, y + 64 * G}, b{a.x + 176 * G, a.y + 36 * G};
+        d->AddRectFilled(a, b, tone(color), 8.5f * G);
+        float from = a.x + (176 * G - keyWidth(key) - 8 * G - measure(text, 16).x) / 2, line = (a.y + b.y) / 2;
+        keyCap(d, {from, line}, key);
+        hudText(d, {from + keyWidth(key) + 8 * G, line}, text, 16, 0xFFFFFF);
     };
-    button(14, "Y   Pay", 0x278218);
-    button(196, "N   Refuse", 0x707070);
-    d->AddRectFilled({x + 14 * G, y + 104 * G}, {x + 14 * G + (w - 28 * G) * p.left / patience, y + 107 * G}, tone(0xFFFFFF, 0.6f), 1.5f * G);
+    button(14, "Y", "Pay", 0x2DA23A);
+    button(202, "N", "Refuse", 0x4C4C4B);
+    ImVec2 a{x + 14 * G, y + 111 * G};
+    float room = w - 28 * G;
+    d->AddRectFilled(a, {a.x + room, a.y + 4 * G}, tone(0xFFFFFF, 0.16f));
+    d->AddRectFilled(a, {a.x + room * std::min(1.f, p.left / patience), a.y + 4 * G}, tone(0xFFFFFF, 0.8f));
+    endHudBox();
 }
 
 static void demo() {

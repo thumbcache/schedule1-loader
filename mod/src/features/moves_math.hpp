@@ -109,7 +109,22 @@ struct Ladder {
 };
 Figure sliding(float time, float lean);
 Figure climbing(const Ladder& l);
-Figure vaulting(float height, float reach, float risen, float share);
+enum class Over { Hands, Speed, Through, Hurdle, Count };
+Figure vaulting(float height, float reach, float risen, float share, Over over = Over::Hands);
+Over overFor(float height, float speed, int roll);
+enum class Pace { Stand, Walk, Jog, Run };
+constexpr int styles = 4, jumps = 4;
+struct Gait {
+    Pace pace = Pace::Stand;
+    int style = 0;
+    float phase = 0, speed = 0;
+    V way{0, 0, 1};
+};
+float strideOf(Pace pace, float speed);
+Pace paceFor(float speed, Pace before);
+Figure striding(const Gait& g);
+Figure jumping(int style, float time, float rise, float speed);
+Figure mirrored(const Figure& f);
 Figure fallen(float down, float time);
 Figure lunging(float time, V victim);
 Figure mixed(const Figure& a, const Figure& b, float t);

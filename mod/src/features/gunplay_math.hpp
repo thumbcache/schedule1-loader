@@ -78,7 +78,7 @@ struct Spring {
 };
 
 struct Recoil {
-    static constexpr float climbRate = 32, returnRate = 7.5f;
+    static constexpr float climbRate = 24, returnRate = 9;
     Aim pending, owed;
     float since = 10, hold = 0.12f;
 
@@ -111,6 +111,13 @@ inline uint32_t seedOf(const std::string& id) {
     for (unsigned char c : id) h = (h ^ c) * 16777619u;
     return h;
 }
+
+struct Feel { float view = 0.5f, recovery = 0.88f, gun = 0.6f, shake = 0.4f, punch = 0.35f, burst = 0.38f; };
+inline constexpr Feel tuned;
+
+inline float settled(int shot, bool automatic) { return automatic ? tuned.burst + (1 - tuned.burst) * std::exp(-float(shot) * 0.28f) : 1.f; }
+
+inline float recoveryOf(float own) { return std::max(own, tuned.recovery); }
 
 inline Aim patternAt(uint32_t seed, int shot, float climb, float side) {
     float phase = float(seed % 628) / 100, n = float(shot);

@@ -19,6 +19,7 @@ bool meets(const Flat& flat, const Pose& pose, bool both, Vec3 start, Vec3 way, 
 }
 
 float toughness(const Site& site) {
+    if (site.state == Boarded) return site.cover == 0 ? 0.9f : std::clamp(2.6f + 0.35f * std::fabs(cut::area(site.flat.rim)), 2.6f, 4.2f);
     float plain = std::clamp(0.55f + 0.6f * std::sqrt(std::max(cut::area(site.flat.rim), 0.f)), 0.6f, 2.2f);
     if (site.make == cut::Make::Tempered) return std::min(plain * 0.6f, 0.75f);
     return site.make == cut::Make::Laminated ? plain * 2.4f : plain;
@@ -28,6 +29,12 @@ bool strain(Site& site, cut::P at, float strength, bool shot) {
     if (site.state == Broken || strength <= 0 || !(site.pane->flags & Breakable)) return false;
     Hole hole{cut::settle(site.flat.rim, at), 0, 0, shot};
     squeeze(site.flat.rim, hole.at, hole.x, hole.y);
+    if (site.state == Boarded) {
+        site.strain += strength;
+        if (site.strain < toughness(site)) return false;
+        site.state = Broken, site.holes = {hole}, site.hit = hole.at;
+        return true;
+    }
     if (shot && site.make == cut::Make::Tempered) strength *= 2;
     for (auto& old : site.holes)
         if (cut::length(old.at - hole.at) < 0.22f) {
@@ -56,6 +63,24 @@ float bumpStrength(float mass, float speed) {
     if (speed < 3.5f) return 0;
     float push = mass * speed;
     return push > 60 ? 6.f : push > 8 ? 1.6f : push > 1 ? 0.55f : 0;
+}
+
+Quat facing(Vec3 u, Vec3 v, Vec3 n) {
+    float trace = u.x + v.y + n.z;
+    if (trace > 0) {
+        float s = std::sqrt(trace + 1) * 2;
+        return {(v.z - n.y) / s, (n.x - u.z) / s, (u.y - v.x) / s, s / 4};
+    }
+    if (u.x > v.y && u.x > n.z) {
+        float s = std::sqrt(1 + u.x - v.y - n.z) * 2;
+        return {s / 4, (v.x + u.y) / s, (n.x + u.z) / s, (v.z - n.y) / s};
+    }
+    if (v.y > n.z) {
+        float s = std::sqrt(1 + v.y - u.x - n.z) * 2;
+        return {(v.x + u.y) / s, s / 4, (n.y + v.z) / s, (n.x - u.z) / s};
+    }
+    float s = std::sqrt(1 + n.z - u.x - v.y) * 2;
+    return {(n.x + u.z) / s, (n.y + v.z) / s, s / 4, (u.y - v.x) / s};
 }
 
 static constexpr char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

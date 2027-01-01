@@ -11,6 +11,11 @@ static Good glass(const char* id, const char* key, const char* name, const char*
     return {id, key, name, about, mesh, icon, price, shops, kind, scale, {0, 27, 0}, {{"", 0.86f, 0.92f, 0.94f, 0, 0.95f, true}}};
 }
 
+static Good gear(const char* id, const char* name, const char* about, const char* mesh, const char* icon, float price, std::vector<Coat> coats) {
+    return {id, "", name, about, mesh, icon, price, Hardware, gearKind, 0.8f, {-20, 25, 0}, std::move(coats)};
+}
+static const Coat dark = paint(0.07f, 0.08f, 0.1f, 0.2f, 0.4f), darker = paint(0.1f, 0.11f, 0.13f, 0.2f, 0.4f), red = paint(0.55f, 0.07f, 0.06f, 0, 0.5f), steel = paint(0.62f, 0.64f, 0.67f, 0.9f, 0.65f), iron = paint(0.2f, 0.22f, 0.24f, 0.4f, 0.45f), brass = paint(0.72f, 0.56f, 0.2f, 0.3f, 0.5f);
+
 const std::vector<Good>& all() {
     static const std::vector<Good> list = {
         tray("leet_tray_wood", "wood", "Wooden Board", "A plain board with plenty of knife marks. Prepare lines on it.", "trays/wood.mesh", "trays/icon_wood.ltex", 15, GasMarts, art("wood", 1, 1, 1, 0, 0.28f), paint(0.40f, 0.24f, 0.12f, 0, 0.28f)),
@@ -29,6 +34,10 @@ const std::vector<Good>& all() {
         glass("leet_glass_coupe", "coupe", "Coupe", "Wide, thin and easy to spill from.", "drinks/glass_coupe.mesh", "drinks/icon_glass_coupe.ltex", 14, Boutique, 3, 0.58f),
         glass("leet_glass_pint", "pint", "Pint Glass", "Holds a whole beer and then some.", "drinks/glass_pint.mesh", "drinks/icon_glass_pint.ltex", 7, GasMarts | Boutique, 4, 0.55f),
         glass("leet_glass_wine", "wine", "Wine Glass", "Makes any wine taste two dollars better.", "drinks/glass_wine.mesh", "drinks/icon_glass_wine.ltex", 12, Boutique, 5, 0.5f),
+        gear("leet_picks", "Lock Pick Set", "Thin picks in a pouch. Opens the plain locks of houses and small shops without a sound.", "locks/pouch.mesh", "locks/pouch.png", 180, {dark, darker, red, steel}),
+        gear("leet_picks_pro", "Locksmith Set", "Everything a locksmith carries. Opens strong locks and safes, and every plain lock too.", "locks/case.mesh", "locks/case.png", 2400, {dark, darker, red, steel}),
+        gear("leet_pliers", "Cutting Pliers", "Long handles and hard jaws. Cuts the padlock of a shop shutter. Slow, but quiet.", "locks/pliers.mesh", "locks/pliers.png", 140, {dark, red, steel}),
+        gear("leet_grinder", "Angle Grinder", "Goes through shutters and safes in no time. The whole street hears it.", "locks/grinder.mesh", "locks/grinder.png", 950, {dark, red, steel, iron, brass}),
     };
     return list;
 }

@@ -37,7 +37,7 @@ void warm() {
     made = true;
     usable = true;
     using Maker = std::vector<float> (*)(uint32_t);
-    static constexpr Maker makers[kinds] = {holeSound, crackSound, smallSound, bigSound, fallSound, crunchSound};
+    static constexpr Maker makers[kinds] = {holeSound, crackSound, smallSound, bigSound, fallSound, crunchSound, knockSound, splinterSound, thumpSound, ripSound};
     for (int k = 0; k < kinds; k++)
         for (int i = 0; i < takes; i++) clips[k][i].set(clipOf(makers[k](11 + 13 * k + i), "leet glass"));
     real.set(fromGame("Car_Medium_Light_Smash_Glass_01"));
@@ -46,7 +46,7 @@ void warm() {
         for (auto& clip : kind) ours &= il::alive(clip.object);
     if (!ours) {
         static const char* spare[] = {"Glass_Bottle_Impact_Hit_And_Bounce_02", "Glass_Bottle_Impact_Hit_And_Bounce_02", "Car_Medium_Light_Smash_Glass_01", "Car_Medium_Light_Smash_Glass_01", "Glass_Bottle_Impact_Hit_And_Bounce_04", "Glass_Bottle_Impact_Hit_And_Bounce_04"};
-        for (int i = 0; i < kinds; i++) {
+        for (int i = 0; i < (int)Noise::Knock; i++) {
             Object* clip = fromGame(spare[i]);
             for (auto& slot : clips[i]) slot.set(clip);
             usable &= il::alive(clip);
@@ -77,6 +77,7 @@ static Object* voice(int index) {
 }
 
 static void sound(Object* clip, Vec3 at, float loud, float pitch) {
+    if (!il::alive(clip)) return;
     static int next;
     next = (next + 1) % sources;
     Object* v = voice(next);

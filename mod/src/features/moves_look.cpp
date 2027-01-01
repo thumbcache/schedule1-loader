@@ -2,6 +2,7 @@
 #include "camera.hpp"
 #include "camera_cast.hpp"
 #include "moves_math.hpp"
+#include "moves_options.hpp"
 #include "substances.hpp"
 #include <map>
 
@@ -19,13 +20,21 @@ struct Skeleton {
     Doing doing;
     V before;
     int told = 0;
+    std::string shared;
+    float worked = 0;
     bool known = false, beside = false;
+    Gait gait;
+    Figure step;
+    float moving = 0, air = 0, still = 0, rise = 0;
+    int jump = 0, steps = 0;
+    V moved;
 };
 struct Rung { il::Held ladder; Place at; float width = 0, tall = 0, first = 0.15f, step = 0.3f; };
 
 static std::map<Object*, Skeleton> bodies;
 static std::vector<Rung> ladders;
 static il::Held self, officer;
+static Helper helper;
 static Object* seen;
 static float dt, lungeTime = -1, lungeLength, asked;
 
@@ -82,6 +91,12 @@ static void wear(Skeleton& s, const Figure& f, Place root, float amount) {
     curl(s, f.curl, std::min(f.arms[0], f.arms[1]) * amount);
 }
 
+static uint32_t seedFor(Object* owner) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : il::text(il::call(owner, "get_PlayerCode"))) h = (h ^ c) * 16777619u;
+    return h;
+}
+
 static bool holding(Skeleton& s) { return il::alive(il::get<Object*>(s.avatar.object, "<CurrentEquippable>k__BackingField", nullptr)); }
 
 static Figure figureOf(Skeleton& s, const Doing& d) {
@@ -92,7 +107,11 @@ static Figure figureOf(Skeleton& s, const Doing& d) {
         if (holding(s)) f.arms[0] = f.arms[1] = 0;
         return f;
     case Act::Climb: return climbing({d.rung, d.height, d.distance, 0.16f, s.climb, d.top});
-    case Act::Vault: return vaulting(d.height, d.reach, d.risen, d.share);
+    case Act::Vault:
+        f = vaulting(d.height, d.reach, d.risen, d.share, (Over)d.over);
+        f.hips.y -= std::min(d.dip * 0.6f, 0.4f), f.back.x += std::min(d.dip * 45, 35.f);
+        return f;
+    case Act::Work: return d.figure;
     default: return fallen(d.down, d.time);
     }
 }
@@ -102,12 +121,57 @@ static Place standing(Skeleton& s) {
     return {vec(s.root.object, "get_position"), camera::looking(flat(forward))};
 }
 
-static void dressOne(Skeleton& s, const Doing& d) {
+static bool steady(Object* owner, Skeleton& s) {
+    for (const char* name : {"<IsArrested>k__BackingField", "<IsRagdolled>k__BackingField", "<IsTased>k__BackingField", "<IsUnconscious>k__BackingField", "<IsSkating>k__BackingField", "<Crouched>k__BackingField"})
+        if (il::get<bool>(owner, name, false)) return false;
+    return !il::value(il::call(s.avatar.object, "get_Ragdolled"), false);
+}
+
+static void stride(Object* owner, Skeleton& s, bool busy) {
+    if (!opt.gaits || dt <= 0) return;
+    Place at = standing(s);
+    V moved = s.still > 0 ? at.at - s.moved : V{};
+    s.moved = at.at, s.still = 1;
+    float raw = use::length(flat(moved)) / dt;
+    if (raw > 15) moved = {}, raw = 0;
+    s.gait.speed = toward(s.gait.speed, raw, 12, dt), s.rise = toward(s.rise, moved.y / dt, 14, dt);
+    bool may = !busy && steady(owner, s), ground = il::get<bool>(owner, "<IsGrounded>k__BackingField", true);
+    s.air = may && !ground ? s.air + dt : 0;
+    Pace pace = may && ground ? paceFor(s.gait.speed, s.gait.pace) : Pace::Stand;
+    if (pace != Pace::Stand && s.gait.pace == Pace::Stand) s.gait.style = (int)((seedFor(owner) + s.steps++ / 3) % styles);
+    s.gait.pace = pace;
+    if (raw > 0.3f) s.gait.way = use::unit(use::mix(s.gait.way, use::turn(use::inverse(at.facing), flat(moved) * (1 / std::max(use::length(flat(moved)), 1e-4f))), 1 - std::exp(-10 * dt)), {0, 0, 1});
+    bool jumping_ = s.air > 0.1f;
+    if (pace != Pace::Stand) {
+        s.gait.phase = std::fmod(s.gait.phase + use::length(flat(moved)) / strideOf(pace, s.gait.speed), 1.f);
+        Figure next = striding(s.gait);
+        s.step = s.moving > 0.05f ? mixed(s.step, next, 1 - std::exp(-16 * dt)) : next;
+    } else if (jumping_) {
+        if (s.air - dt <= 0.1f) s.jump = (s.jump + 1 + (int)(seedFor(owner) % 2)) % jumps;
+        Figure next = jumping(s.jump, s.air - 0.1f, s.rise, s.gait.speed);
+        s.step = s.moving > 0.05f ? mixed(s.step, next, 1 - std::exp(-13 * dt)) : next;
+    }
+    bool on = pace != Pace::Stand || jumping_;
+    s.moving = std::clamp(s.moving + (on ? dt / 0.18f : -dt / 0.16f), 0.f, 1.f);
+    if (s.moving <= 0) return;
+    Figure f = s.step;
+    if (holding(s)) f.arms[0] = f.arms[1] = 0, f.trunk = 0.35f;
+    wear(s, f, at, use::smooth(s.moving));
+}
+
+static void dressOne(Object* owner, Skeleton& s, const Doing& d) {
+    stride(owner, s, d.act != Act::None);
     bool on = d.act != Act::None;
     s.shown = std::clamp(s.shown + (on ? dt : -dt) / 0.16f, 0.f, 1.f);
-    if (s.shown <= 0) return;
+    bool worked = s.doing.act == Act::Work;
+    if (s.shown <= 0) {
+        if (worked && helper.hold) helper.hold(owner, s.doing.tool, {nullptr, nullptr}, 0);
+        if (worked) s.doing = {};
+        return;
+    }
     if (on) s.last = figureOf(s, d), s.doing = d;
-    wear(s, s.last, on ? d.root : standing(s), use::smooth(s.shown));
+    wear(s, s.last, on ? d.root : worked ? s.doing.root : standing(s), use::smooth(s.shown));
+    if (helper.hold && (worked || s.doing.act == Act::Work)) helper.hold(owner, s.doing.tool, {s.bone[LeftHand].object, s.bone[RightHand].object}, s.doing.act == Act::Work ? s.shown : 0);
     int bit = 1 << (int)s.doing.act;
     if (!(s.told & bit)) s.told |= bit, logf("moves: body pose %d shown", (int)s.doing.act);
 }
@@ -173,17 +237,16 @@ static uint64_t lobby() {
 }
 static Class* rooms() { return il::cls("Steamworks", "SteamMatchmaking"); }
 
-static bool fallShared(Object* player) {
+static std::string sharedBy(Object* player) {
     uint64_t room = lobby(), who = strtoull(il::text(il::call(player, "get_PlayerCode")).c_str(), nullptr, 10);
-    return room && who && il::text(il::callStatic(rooms(), "GetLobbyMemberData", {&room, &who, il::str("leet.move")})) == "fall";
+    return room && who ? il::text(il::callStatic(rooms(), "GetLobbyMemberData", {&room, &who, il::str("leet.move")})) : "";
 }
 
-void share(Act act) {
-    static bool sent;
-    bool down = act == Act::Fall;
-    uint64_t room = down != sent ? lobby() : 0;
-    sent = down;
-    if (room) il::callStatic(rooms(), "SetLobbyMemberData", {&room, il::str("leet.move"), il::str(down ? "fall" : "")});
+void share(const std::string& text) {
+    static std::string sent;
+    uint64_t room = text != sent ? lobby() : 0;
+    sent = text;
+    if (room) il::callStatic(rooms(), "SetLobbyMemberData", {&room, il::str("leet.move"), il::str(text)});
 }
 
 static Doing guess(Object* player, Skeleton& s, bool ask) {
@@ -194,10 +257,16 @@ static Doing guess(Object* player, Skeleton& s, bool ask) {
     s.speed = rate > 15 ? 0 : toward(s.speed, rate, 10, dt);
     bool crouched = il::get<bool>(player, "<Crouched>k__BackingField", false);
     s.fast = crouched && s.speed > (s.doing.act == Act::Slide && s.shown > 0 ? 2.3f : 4) ? s.fast + dt : 0;
-    if (ask) s.beside = fallShared(player);
+    if (ask) {
+        std::string text = sharedBy(player);
+        if (text != s.shared) s.shared = text, s.worked = 0;
+        s.beside = text == "fall";
+    }
+    s.worked += dt;
     Doing d;
     d.root = at;
-    if (s.beside) d.act = Act::Fall, d.time = s.away += dt, d.down = use::ramp(s.away, 0.05f, Fall::down);
+    if (!s.beside && !s.shared.empty() && helper.read && helper.read(s.shared, s.worked, d)) d.act = Act::Work;
+    else if (s.beside) d.act = Act::Fall, d.time = s.away += dt, d.down = use::ramp(s.away, 0.05f, Fall::down);
     else if (s.away = 0; s.fast > 0.08f) d.act = Act::Slide, d.time = s.fast;
     else if (const Rung* r = ladderAt(at.at); r && !il::get<bool>(player, "<IsGrounded>k__BackingField", true)) d = climbOn(*r, at.at), settle(s, std::abs(rise) > 0.2f);
     return d;
@@ -213,7 +282,7 @@ static void others() {
         if (!il::alive(p) || p == self.object) continue;
         Object* car = il::get<Object*>(p, "<CurrentVehicle>k__BackingField", nullptr);
         if (il::alive(car)) continue;
-        if (Skeleton* s = bodyOf(p)) dressOne(*s, guess(p, *s, ask));
+        if (Skeleton* s = bodyOf(p)) dressOne(p, *s, guess(p, *s, ask));
     }
 }
 
@@ -235,7 +304,7 @@ static void dress() {
     if (Skeleton* s = bodyOf(self.object)) {
         const Doing& d = doing();
         if (d.act == Act::Climb) settle(*s, std::abs(d.lean) > 0.2f);
-        dressOne(*s, d);
+        dressOne(self.object, *s, d);
     }
     others();
     officerLunge();
@@ -258,4 +327,8 @@ void leave() {
     self.set(nullptr), officer.set(nullptr);
     lungeTime = -1, seen = nullptr;
 }
+}
+
+namespace moves {
+void help(const Helper& given) { look::helper = given; }
 }

@@ -45,7 +45,7 @@ static void box(float x, float y, float w, float h, float light) { ImGui::GetWin
 static void right(ImVec2 at, const std::string& text, float px, unsigned rgb) { write({at.x - ui::measure(text.c_str(), px).x, at.y}, text.c_str(), px, tone(rgb)); }
 
 static void gunList(const View& v) {
-    write(inside(edge, top - 14), "Your guns", 14, tone(0xA8A8A8));
+    write(inside(edge, top - 14), "Your guns", 14, tone(0xBCBCBC));
     ImGui::SetCursorScreenPos(inside(edge, top));
     ImGui::BeginChild("guns", {235 * G, 560 * G});
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -59,7 +59,7 @@ static void gunList(const View& v) {
         for (const Part* part : partsIn(read(g.id))) count += part->slot != Finish;
         write({p.x + 62 * G, p.y + 22 * G}, g.name.c_str(), 14, tone(0xFFFFFF));
         std::string line = std::to_string(g.rounds) + " rounds" + (count ? ", " + std::to_string(count) + (count == 1 ? " part" : " parts") : "");
-        write({p.x + 62 * G, p.y + 42 * G}, line.c_str(), 12, tone(0xA8A8A8));
+        write({p.x + 62 * G, p.y + 42 * G}, line.c_str(), 12, tone(0xBCBCBC));
         if (hit) choose(g);
         ImGui::PopID();
     }
@@ -86,7 +86,7 @@ static void scene(const Gun* g) {
     if (ImTextureID t = stage::picture()) d->AddImage(t, inside(midX, top), inside(midX + midW, top + sceneH), {0, 1}, {1, 0});
     else if (ImTextureID still = inv::icons::find(g->icon)) d->AddImage(still, inside(midX + midW / 2 - 170, top + 33), inside(midX + midW / 2 + 170, top + 373));
     write(inside(midX + 14, top + 18), g->name.c_str(), 16, tone(0xFFFFFF));
-    write(inside(midX + 14, top + sceneH - 16), "Drag to turn, scroll to zoom", 12, tone(0xA8A8A8));
+    write(inside(midX + 14, top + sceneH - 16), "Drag to turn, scroll to zoom", 12, tone(0xBCBCBC));
 }
 
 struct Row { const char* name; float before, after, full; const char* format; bool less; };
@@ -100,7 +100,7 @@ static void row(const Row& r, float x, float y) {
     float low = std::min(share(r.before), share(r.after)), high = std::max(share(r.before), share(r.after));
     bool changed = std::fabs(r.after - r.before) > std::max(0.001f, std::fabs(r.before) * 0.004f), better = (r.after < r.before) == r.less;
     d->AddRectFilled(inside(at, y - 4), inside(at + low, y + 4), tone(0xC8C8C8));
-    unsigned mark = !changed ? 0xFFFFFF : better ? 0x7BD66B : 0xFF6B6B;
+    unsigned mark = !changed ? 0xFFFFFF : better ? 0x54E717 : 0xFF6161;
     if (changed) d->AddRectFilled(inside(at + low, y - 4), inside(at + high, y + 4), tone(mark));
     char text[32];
     snprintf(text, sizeof text, r.format, r.after);
@@ -134,15 +134,19 @@ static std::string hovered;
 static bool option(const char* id, const std::string& name, const std::string& side, bool on, bool usable, unsigned swatch = 0) {
     ImGui::PushID(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = 28 * G;
+    float w = ImGui::GetContentRegionAvail().x - 4 * G, h = 28 * G;
     bool hit = ImGui::InvisibleButton("##o", {w, h});
     ImDrawList* d = ImGui::GetWindowDrawList();
     if (ImGui::IsItemHovered()) hovered = id;
-    d->AddRectFilled(p, {p.x + w, p.y + h}, on ? tone(0x278218, 0.85f) : tone(0xFFFFFF, ImGui::IsItemHovered() && usable ? 0.12f : 0.05f), 4 * G);
+    d->AddRectFilled(p, {p.x + w, p.y + h}, on ? tone(0x2DA23A) : tone(0xFFFFFF, ImGui::IsItemHovered() && usable ? 0.12f : 0.05f), 4 * G);
     float x = p.x + 9 * G;
-    if (swatch) d->AddRectFilled({x, p.y + 8 * G}, {x + 12 * G, p.y + 20 * G}, tone(swatch), 2 * G), x += 19 * G;
+    if (swatch) {
+        d->AddRectFilled({x, p.y + 8 * G}, {x + 12 * G, p.y + 20 * G}, tone(swatch), 2 * G);
+        d->AddRect({x, p.y + 8 * G}, {x + 12 * G, p.y + 20 * G}, tone(0xFFFFFF, 0.25f), 2 * G);
+        x += 19 * G;
+    }
     write({x, p.y + h / 2}, name.c_str(), 13, tone(0xFFFFFF, usable || on ? 1 : 0.4f));
-    right({p.x + w - 8 * G, p.y + h / 2}, side, 12, on ? 0xFFFFFF : 0xA8A8A8);
+    right({p.x + w - 8 * G, p.y + h / 2}, side, 12, on ? 0xFFFFFF : 0xBCBCBC);
     ImGui::PopID();
     return hit && usable;
 }
@@ -162,7 +166,7 @@ static void slotRows(const View& v, Slot slot) {
         if (p.slot != slot || !fits(draft.now.gun, p)) continue;
         if (!any) {
             ImVec2 at = ImGui::GetCursorScreenPos();
-            write({at.x + 2 * G, at.y + 11 * G}, slotNames[slot], 13, tone(0xA8A8A8));
+            write({at.x + 2 * G, at.y + 11 * G}, slotNames[slot], 13, tone(0xBCBCBC));
             ImGui::Dummy({1, 20 * G});
             if (option(slotNames[slot], slot == Finish ? "As made" : "Nothing", "", has == '0', true)) has = '0';
             any = true;
@@ -177,7 +181,7 @@ static void slotRows(const View& v, Slot slot) {
 }
 
 static void choices(const View& v) {
-    write(inside(sideX, top - 14), "Parts and finish", 14, tone(0xA8A8A8));
+    write(inside(sideX, top - 14), "Parts and finish", 14, tone(0xBCBCBC));
     ImGui::SetCursorScreenPos(inside(sideX, top));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4 * G, 4 * G});
     ImGui::BeginChild("parts", {sideW * G, 572 * G});
@@ -195,7 +199,7 @@ static void foot(const View& v) {
     bool changed = write(draft.now) != draft.from && !v.guns.empty();
     const Part* p = partOf(hovered);
     std::string text = p ? p->about : changed ? "Nothing changes until you press Fit." : v.note;
-    write(inside(midX, height - 34), text.c_str(), 13, tone(p || changed || v.good ? 0xDDDDDD : 0xFF6B6B));
+    write(inside(midX, height - 34), text.c_str(), 13, tone(p || changed || v.good ? 0xDDDDDD : 0xFF6161));
     auto button = [&](const char* label, float x, float w, bool main, bool usable) {
         ImGui::SetCursorScreenPos(inside(x, height - 52));
         return ui::gameButton(label, {w * G, 36 * G}, !usable ? 0x3A3A3A : main ? 0x278218 : 0x707070, !usable ? 0x3A3A3A : main ? 0x3BB727 : 0x4D4D4D, 15) && usable;
@@ -210,9 +214,9 @@ void screen(const View& v) {
     G = servers::uiScale(ImGui::GetIO().DisplaySize.y);
     follow(v);
     const Gun* g = chosen(v);
-    if (ui::gamePanel("gun workbench", "Gun workbench", width, height, 1)) {
+    if (ui::gamePanel("gun workbench", "Gun workbench", width, height, 1, ui::Look::Red)) {
         hovered.clear();
-        right(inside(width - edge, 31), "Cash " + ui::money(v.cash), 14, 0x7BD66B);
+        right(inside(width - edge, 18), "Cash " + ui::money(v.cash), 15, 0xFFFFFF);
         gunList(v);
         scene(g);
         if (g) stats(*g), choices(v);

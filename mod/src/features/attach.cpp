@@ -5,6 +5,7 @@
 #include "il2cpp.hpp"
 #include "models.hpp"
 #include "module.hpp"
+#include "places.hpp"
 #include "weapons.hpp"
 #include <cmath>
 
@@ -22,6 +23,7 @@ using NoiseFn = void (*)(Vec3*, int, float, Object*, Method*);
 static NoiseFn originalNoise;
 
 static void onNoise(Vec3* from, int type, float range, Object* source, Method* method) {
+    if (places::hush(type, source)) return;
     Vec3 d = *from - ears;
     bool mine = type == 1 && loudness != 1 && d.x * d.x + d.y * d.y + d.z * d.z < 9;
     if (mine) {

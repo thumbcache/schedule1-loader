@@ -1,0 +1,102 @@
+#include "npcs_named.hpp"
+
+namespace npcs {
+using character::Tint;
+
+static const Tint pale{0.93f, 0.74f, 0.61f}, fair{0.86f, 0.68f, 0.55f}, olive{0.77f, 0.59f, 0.45f}, tan{0.66f, 0.49f, 0.36f}, brown{0.50f, 0.36f, 0.26f}, dark{0.36f, 0.25f, 0.19f};
+static const Tint black{0.10f, 0.10f, 0.10f}, darkBrown{0.22f, 0.16f, 0.12f}, chestnut{0.34f, 0.20f, 0.10f}, ginger{0.49f, 0.20f, 0.11f}, blond{0.72f, 0.57f, 0.30f}, grey{0.55f, 0.54f, 0.52f}, white{0.76f, 0.75f, 0.73f};
+static const Tint denim{0.24f, 0.30f, 0.42f}, coal{0.15f, 0.15f, 0.16f}, khaki{0.45f, 0.39f, 0.29f}, cream{0.84f, 0.80f, 0.72f}, wine{0.40f, 0.14f, 0.17f}, moss{0.29f, 0.35f, 0.24f}, navy{0.16f, 0.20f, 0.32f}, rust{0.58f, 0.31f, 0.18f}, sky{0.55f, 0.65f, 0.74f}, mustard{0.70f, 0.55f, 0.22f}, plum{0.38f, 0.24f, 0.38f}, leather{0.25f, 0.17f, 0.11f};
+
+static const Vec3 northFlats{-71.3f, -3.9f, 146.3f}, cityFlats{-10.7f, 0.5f, 66.8f}, upscale{124.9f, 0.3f, 78.0f}, southOverpass{-25.0f, 0.2f, -67.4f}, overpass{-5.5f, 0.3f, 30.1f}, roomTwo{-172.9f, -3.8f, 94.2f}, roomThree{-172.9f, -0.7f, 94.2f}, caravan{-97.0f, -4.0f, 55.2f};
+static const Vec3 supermarket{24.9f, 0.1f, 56.8f}, cafe{39.4f, 0.1f, 56.6f}, diner{-6.5f, 1.0f, 34.9f}, church{136.4f, 0.4f, 47.6f}, doctor{101.5f, 0.9f, 64.2f}, tower{74.9f, 0.5f, 58.6f}, court{78.5f, 0.1f, 17.7f}, legal{91.0f, 0.1f, 55.6f}, pizzeria{-33.3f, -3.9f, 145.4f}, club{-43.3f, -4.0f, 156.5f}, bar{-29.0f, -3.9f, 125.5f}, arcade{-44.5f, -3.9f, 137.2f}, pharmacy{-53.4f, -3.9f, 122.7f}, community{-146.7f, -3.5f, 81.3f}, cornerStore{-131.5f, -3.7f, 80.5f}, gasWest{-112.5f, -3.8f, 65.5f}, bait{-88.0f, -2.1f, -31.9f}, docks{-48.2f, -2.4f, -73.2f}, fish{-68.3f, -2.5f, -65.9f}, townHall{53.9f, 1.2f, 31.0f}, canary{36.5f, 0.1f, 68.1f}, bank{84.8f, 0.0f, 44.3f};
+static const Vec3 northBench{-38.0f, -3.9f, 123.5f}, westBench{-133.5f, -3.9f, 83.7f}, dockBench{-33.3f, -2.4f, -38.4f}, plazaBench{72.8f, 0.1f, 1.0f}, cityBench{37.8f, 0.1f, 37.5f}, midBench{-39.6f, 0.1f, 94.9f};
+
+const std::vector<Named>& cast() {
+    static const std::vector<Named> people = {
+        {"dot", "Dot Marchetti", Sex::Female, Look::Casual, false,
+         {pale, white, 1.70f, 0.42f, "slightsmile", "lowbun", nullptr, 0.8f, 0.6f, {{"buttonupshirtrolled", plum}, {"jeans", khaki}, {"flats", leather}, {"smallroundglasses", black}}},
+         {{0, Do::Inside, northFlats}, {800, Do::Stand, pharmacy}, {930, Do::Sit, northBench}, {1200, Do::Inside, northFlats}, {1400, Do::Stroll, northFlats}, {1700, Do::Sit, northBench}, {1930, Do::Inside, northFlats}},
+         "New around here? I'm Dot. I sew, I listen, and I forget nothing.", "Up this late? So am I. My knees do the clock's job.", "This rain gets into the hems. Ruins good wool.", "You again. Good. The young ones usually stop saying hello.",
+         {"Your cuff is coming loose. I notice these things.", "Sit a minute. The bench won't bite.", "I had thirty years in alterations. People tell you everything with pins in their trousers."},
+         {{"What's the news?", "The lad above me moved out overnight and left a fish tank. With the fish in it. I've named him Gerald."}, {"Did you make that shirt?", "I made it twice. The first one fitted a woman ten years younger."}, {"Anything to watch out for?", "Men who say they're only asking. And the third step at the north flats, it's loose."}},
+         "", "", ""},
+        {"winston", "Winston Okafor", Sex::Male, Look::Casual, false,
+         {dark, grey, 1.86f, 0.46f, "neutralface", "closebuzzcut", "chevronmustache", 0.5f, 0.5f, {{"buttonupshirt", sky}, {"jeans", navy}, {"dressshoes", coal}, {"belt", coal}, {"flatcap", navy}}},
+         {{0, Do::Inside, cityFlats}, {630, Do::Stand, diner}, {800, Do::Stroll, cityFlats}, {1130, Do::Sit, cityBench}, {1300, Do::Stroll, supermarket}, {1800, Do::Stand, cafe}, {2000, Do::Inside, cityFlats}},
+         "Winston. I drove the number nine for twenty six years. Now I walk the route instead.", "Last bus went hours ago. Trust me on that one.", "Wet roads. Leave twice the space you think you need.", "There's my regular. No fare for you.",
+         {"Mind the kerb.", "Nine minutes late today. The bus, not me.", "A town is just stops with people in between."},
+         {{"Do you miss driving?", "I miss the radio and the sunrise. I don't miss the man who paid in pennies."}, {"Which way is quickest?", "There's no quick way. There's only the way with fewer lights."}, {"Any good stories?", "A couple got on at the diner as strangers. Four years later I drove them to the church, with cans tied to the bumper."}},
+         "", "", ""},
+        {"priscilla", "Priscilla Vance", Sex::Female, Look::Office, false,
+         {fair, blond, 1.79f, 0.16f, "smile", "waveyhair", nullptr, 0.1f, 0.3f, {{"buttonupshirt", cream}, {"jeans", coal}, {"flats", coal}, {"blazer", wine}, {"belt", leather}}},
+         {{0, Do::Inside, upscale}, {830, Do::Phone, tower}, {1000, Do::Inside, tower}, {1200, Do::Stand, cafe}, {1330, Do::Phone, bank}, {1500, Do::Stroll, townHall}, {1830, Do::Stand, canary}, {2100, Do::Inside, upscale}},
+         "Priscilla Vance, Vance Lettings. You look like somebody who needs a second bathroom.", "I never close. That is not a slogan, it's a problem.", "Rain is wonderful for showing off a dry basement.", "My favourite almost client. How are we?",
+         {"I have eleven minutes and nine of them are free.", "Location, location, parking.", "If anyone asks, that smell is original character."},
+         {{"Anything going cheap?", "A lovely place by the docks. Water views from every room, including the ones that shouldn't have them."}, {"How's business?", "I sold a shed as a studio this morning. I'm not proud. I'm not refunding either."}, {"Who's buying round here?", "People who pay in cash and don't ask about the boiler. I don't ask about the cash."}},
+         "", "", ""},
+        {"hector", "Hector Ruelas", Sex::Male, Look::Worker, true,
+         {tan, black, 1.83f, 0.52f, "slightfrown", "buzzcut", "stubble", 0.3f, 0.7f, {{"tshirt", coal}, {"overalls", navy}, {"combatboots", leather}, {"cap", rust}}},
+         {{0, Do::Inside, southOverpass}, {600, Do::Smoke, docks}, {730, Do::Inside, docks}, {1200, Do::Sit, dockBench}, {1300, Do::Inside, docks}, {1700, Do::Smoke, fish}, {1830, Do::Stroll, southOverpass}, {2130, Do::Inside, southOverpass}},
+         "Hector. I fix the cranes. If one falls down, that was somebody else.", "Night shift is quieter. Nobody asks when it'll be done.", "Rust loves this weather. I don't.", "Pull up a crate, friend.",
+         {"Hands are filthy, so no handshake.", "Two bolts left over. There are always two bolts left over.", "My back is older than I am."},
+         {{"What's broken today?", "Crane two. It was crane two yesterday as well. We have an understanding."}, {"Busy at the docks?", "Big crates in, small crates out. I look at the hook, not the label."}, {"How long have you worked here?", "Long enough that the seagulls have names. The fat one is Admiral."}},
+         "My shoulder is killing me. If you've got something to take the edge off, I've got cash.", "Good. That's the evening sorted.", "One a day. I operate heavy machinery."},
+        {"nadine", "Nadine Brandt", Sex::Female, Look::Casual, false,
+         {olive, chestnut, 1.76f, 0.24f, "slightpout", "fringeponytail", nullptr, 0.2f, 0.95f, {{"vneckshirt", {0.30f, 0.52f, 0.54f}}, {"cargopants", {0.24f, 0.42f, 0.44f}}, {"sneakers", cream}}},
+         {{0, Do::Inside, doctor}, {700, Do::Smoke, doctor}, {800, Do::Stand, cafe}, {900, Do::Inside, upscale}, {1600, Do::Stroll, upscale}, {1800, Do::Sit, plazaBench}, {1930, Do::Phone, doctor}, {2030, Do::Inside, doctor}},
+         "Nadine. Night nurse. If you're bleeding, sit down. If you're not, keep walking.", "On my break. You have until this goes cold.", "Slips, trips and wet stairs. See you at eleven, probably.", "Still in one piece? I'm almost disappointed.",
+         {"I've been awake since yesterday. Speak slowly.", "Drink some water. Everyone should drink some water.", "No, I can't look at it. Go through reception."},
+         {{"Rough shift?", "A man came in with a fork in his hand. He said he fell. On a fork. Upwards."}, {"Any advice?", "Tell the doctor the truth. We guess anyway, and we guess worse."}, {"Why nights?", "Fewer visitors, better biscuits, and nobody wears ties."}},
+         "", "", ""},
+        {"gus", "Gus Pellerin", Sex::Male, Look::Worker, false,
+         {fair, white, 1.79f, 0.63f, "smile", "receding", "beardfull", 1, 0.5f, {{"flannelbuttonupshirt", rust}, {"cargopants", moss}, {"combatboots", leather}, {"beanie", navy}}},
+         {{0, Do::Inside, fish}, {530, Do::Stand, bait}, {900, Do::Sit, dockBench}, {1200, Do::Stroll, bait}, {1500, Do::Smoke, bait}, {1800, Do::Sit, dockBench}, {2030, Do::Inside, fish}},
+         "Gus Pellerin. I once caught a fish so big the photo weighed four pounds.", "Best bites come after dark. Mosquitoes, mostly.", "Fish don't mind the rain, so why should I?", "Ah, my best listener. Did I tell you about the eel?",
+         {"Tide's turning. So is my stomach.", "Smell that? That's money. Or low tide.", "Forty years at sea and I still can't swim."},
+         {{"Tell me about the big one.", "It towed me past the harbour, round the buoy, and back in time for supper. I let it go out of respect. And because the line broke."}, {"What's the best bait?", "Cheese. Not for the fish. For me, while I wait."}, {"Do you live on the water?", "Beside it. I've been in it enough."}},
+         "", "", ""},
+        {"tasha", "Tasha Lindqvist", Sex::Female, Look::Party, true,
+         {pale, black, 1.80f, 0.12f, "smugpout", "shoulderlengthhair", nullptr, 0, 0.8f, {{"vneckshirt", coal}, {"jeans", coal}, {"combatboots", coal}, {"collarjacket", wine}, {"chain", grey}}},
+         {{0, Do::Inside, club}, {330, Do::Smoke, club}, {430, Do::Inside, northFlats}, {1300, Do::Stand, pizzeria}, {1430, Do::Stroll, arcade}, {1800, Do::Phone, club}, {1930, Do::Inside, club}},
+         "Tasha. I run the bar at the club. You're not on the list, but I like your shoes.", "Now this is morning. Good morning.", "Rain kills the queue. Come early, stay late.", "Hey, trouble. The usual nothing?",
+         {"My ears are still ringing. It's a B flat.", "Daylight is a rumour.", "Nobody tips like a guilty man."},
+         {{"Good night last night?", "Someone proposed during the smoke machine. She said yes to the wrong person. Everybody clapped."}, {"What should I drink?", "Whatever you can still pronounce by the third one."}, {"Who comes to the club?", "Accountants on Friday, dancers on Saturday, and on Sunday the people who lost their coats."}},
+         "Long shift ahead. Are you holding anything that makes a Tuesday feel like a Saturday?", "You're a lifesaver. A terrible one.", "Easy. I still have to count the till tonight."},
+        {"oren", "Oren Blackwood", Sex::Male, Look::Street, true,
+         {olive, darkBrown, 1.84f, 0.14f, "agitatedface", "longslickedback", "goatee", 0.3f, 1, {{"tshirt", moss}, {"cargopants", khaki}, {"sneakers", coal}, {"openvest", coal}, {"rectangularframeglasses", black}}},
+         {{0, Do::Stroll, overpass}, {300, Do::Inside, overpass}, {1100, Do::Stand, diner}, {1300, Do::Phone, townHall}, {1500, Do::Stroll, diner}, {2000, Do::Smoke, overpass}},
+         "Oren. Don't write that down. Why are the lamps on this street all pointing at my window?", "Night is safer. They think everyone's asleep.", "They seed the clouds on weekdays. Look it up. Actually, don't.", "You're all right. I checked.",
+         {"Three grey vans this week. Three.", "I don't carry a phone. This is a decoy.", "Birds sit on wires. Think about that."},
+         {{"What are they hiding?", "The sewers have more doors than the town has houses. Who needs a door in a sewer?"}, {"Who is they?", "Exactly. That's exactly what they'd want you to ask."}, {"Are you sleeping enough?", "Four hours. In shifts. With myself."}},
+         "My head won't switch off. Got anything? Unmarked bills, I ironed them.", "I never saw you. I mean it kindly.", "Not twice in a day. That makes a pattern."},
+        {"ivy", "Ivy Castellan", Sex::Female, Look::Office, true,
+         {brown, black, 1.77f, 0.20f, "slightfrown", "highbun", nullptr, 0.1f, 0.9f, {{"tuckedtshirt", cream}, {"jeans", navy}, {"flats", coal}, {"blazer", coal}, {"rectangularframeglasses", wine}}},
+         {{0, Do::Inside, cityFlats}, {730, Do::Stand, cafe}, {830, Do::Inside, legal}, {1230, Do::Phone, court}, {1330, Do::Inside, court}, {1700, Do::Sit, plazaBench}, {1830, Do::Stroll, legal}, {2100, Do::Inside, cityFlats}},
+         "Ivy, junior clerk. That is not legal advice. Nothing I say is legal advice.", "Still working. The brief is not brief.", "I left my umbrella in court. It's evidence now.", "Oh thank goodness, a person who isn't a client.",
+         {"Can it wait? No? Nothing ever can.", "I've had four coffees and I can hear colours.", "Sign here. Sorry. Habit."},
+         {{"What are you working on?", "A dispute over a hedge. Two years. The hedge died in March. They're continuing out of principle."}, {"Need a lawyer around here?", "Everybody does. The trick is needing one before, not after."}, {"Do you like the job?", "I like the building. I like the pens. Ask me again after the hedge."}},
+         "Hypothetically, if someone had something to help a person unwind, a person might pay. Hypothetically.", "This conversation is privileged. Thank you.", "One is unwinding. Two is a pattern of behaviour."},
+        {"cornelius", "Cornelius Adeyemi", Sex::Male, Look::Office, false,
+         {dark, white, 1.81f, 0.33f, "slightsmile", "balding", "stubble", 1, 0.4f, {{"buttonupshirt", cream}, {"jeans", khaki}, {"dressshoes", leather}, {"openvest", moss}, {"smallroundglasses", black}}},
+         {{0, Do::Inside, upscale}, {730, Do::Stand, church}, {900, Do::Inside, church}, {1100, Do::Sit, plazaBench}, {1400, Do::Stroll, court}, {1700, Do::Stand, church}, {1900, Do::Inside, upscale}},
+         "Cornelius. I play chess against the town. The town is winning.", "The bishop moves quietly at night, and so should you.", "Rain is a fine excuse to think longer.", "My worthy opponent. Your move.",
+         {"Patience is a move too.", "I have been in check since breakfast.", "Never hurry a pawn."},
+         {{"Who do you play?", "A retired judge, a baker, and a boy of forty who moves my pieces when I blink. I let him. It teaches him nothing, but it is quiet."}, {"What do you do at the church?", "I mend the chairs. Souls are another department."}, {"Teach me something.", "Before you take a piece, ask why it was left for you."}},
+         "", "", ""},
+        {"rocco", "Rocco Filangeri", Sex::Male, Look::Worker, true,
+         {olive, black, 1.78f, 0.74f, "smile", "tony", "swirlymustache", 0.3f, 0.5f, {{"tshirt", cream}, {"jeans", coal}, {"dressshoes", coal}, {"apron", wine}}},
+         {{0, Do::Inside, northFlats}, {900, Do::Stand, pizzeria}, {1030, Do::Inside, pizzeria}, {1500, Do::Smoke, pizzeria}, {1600, Do::Inside, pizzeria}, {2200, Do::Stand, bar}, {2330, Do::Inside, northFlats}},
+         "Rocco! From the pizzeria! I am whispering, this is my whisper!", "Kitchen is closed. My mouth is not.", "Nobody walks in the rain for pizza. They phone. Then they complain it's wet.", "My friend! You look thin. You always look thin.",
+         {"Dough is resting. So am I.", "Sauerkraut on pizza. I did not name the shop. I only suffer in it.", "You smell that? Garlic. That's me."},
+         {{"What's the secret?", "Water, flour, salt, and never answering the phone after ten."}, {"How's the boss?", "He says the customer is always right. He has never met the customer."}, {"Any gossip?", "The arcade boys order nine pizzas on a Tuesday. There are only two boys."}},
+         "Twelve hours beside the oven. You have a little something for a tired man? I pay, I pay!", "Beautiful! I don't know you. Beautiful!", "Tomorrow, tomorrow. Tonight I must still find my own door."},
+        {"maeve", "Maeve Dunleavy", Sex::Female, Look::Street, true,
+         {pale, ginger, 1.74f, 0.18f, "slightsmile", "messybob", nullptr, 0, 0.5f, {{"flannelbuttonupshirt", mustard}, {"overalls", denim}, {"sneakers", rust}, {"buckethat", moss}}},
+         {{0, Do::Stroll, community}, {230, Do::Inside, roomThree}, {1030, Do::Stand, cornerStore}, {1200, Do::Stroll, community}, {1500, Do::Sit, westBench}, {1700, Do::Smoke, gasWest}, {1900, Do::Stroll, gasWest}, {2230, Do::Phone, community}},
+         "Maeve. Is this wall doing anything for you? It could be doing more.", "Shh. I'm looking at a wall.", "Paint runs in this. Sometimes that's the good bit.", "There you are. Stand still, you've got a good outline.",
+         {"That's not paint on my face. All right, it is.", "Grey is a colour people pick when they stop choosing.", "I've run out of blue. It's a whole crisis."},
+         {{"What are you painting?", "A heron, three floors tall. The council said a small bird. They didn't say small compared to what."}, {"Is it legal?", "The wall and I both consent."}, {"Where's your best one?", "Under the bridge, where only boats and pigeons see it. That's the point."}},
+         "Colours are flat today. Have you got anything that would fix that? I've got mural money.", "Oh, brilliant. The heron thanks you.", "I'm still halfway through the last idea. Ask me tomorrow."}};
+    return people;
+}
+}

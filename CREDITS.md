@@ -28,6 +28,8 @@ Poly Haven licence: https://polyhaven.com/license
 - Meridian Concept: "Car Concept" by Eric Chadwick, copyright 2024 Darmstadt Graphics Group GmbH, https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept, licence CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), based on "Free concept car 004" by Unity Fan (CC0), https://sketchfab.com/unityfan777. Changed: all textures, logos and the number plate removed, reduced, scaled, new materials, renamed.
 - Ironside 67: "Pontiac GTO 67" by thecali, original page http://www.blendswap.com/blends/view/75850 (now https://blendswap.com/blend/13575), licence CC0 (https://creativecommons.org/publicdomain/zero/1.0/). Copy used: the pbrt v4 version published by Benedikt Bitterli at https://benedikt-bitterli.me/resources/ (https://benedikt-bitterli.me/resources/pbrt-v4/car2.zip). The environment map of that scene is not used. Changed: rear emblem removed and its recess filled, hidden parts removed, reduced, scaled, grille wires rebuilt, lamp glass and bulbs, gauges, radio, tunnel and shifter added, new materials, renamed.
 - Valkor V10: "BMW M6 2006" by tyrant monkey, original page https://www.blendswap.com/blend/2164 (listed in the bundled licence file as http://www.blendswap.com/blends/view/3557), licence CC0 (https://creativecommons.org/publicdomain/zero/1.0/). Copy used: https://github.com/mmp/pbrt-v4-scenes/tree/master/bmw-m6. The environment map of that scene is not used. Changed: every roundel, badge and letter removed, boot recess filled, hidden parts removed, reduced, scaled, dashboard, steering wheel, console, firewall, inner panels and lamp bulbs added, new materials, renamed.
+- Juno 98: "Honda Civic Type R -98 (Free Asset)" by tiedtke (https://sketchfab.com/tiedtke), https://sketchfab.com/3d-models/honda-civic-type-r-98-free-asset-b9604dd71c6546ec842702682019492a, licence CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/). Changed: emblems, lettering and plate picture removed, all textures removed, mirrored to left hand drive, reduced, scaled, new steering wheel, lamp bulbs and materials, renamed.
+- Cragstone 4x4, Oxbow Crew, Seraph S1, Belmorra Twelve, Strake Cup, Castellan, Kessel RS, Marlow 200 and Pipit 1.1: designed and modelled for this mod. No outside models, textures or pictures used.
 
 # Character and clothing assets
 
@@ -68,6 +70,61 @@ Everything in `assets/attach/sights`, `assets/attach/hardware` and `assets/attac
 
 Everything in `assets/trays` and the models `bag`, `card`, `grains` and `heap` in `assets/use` were made for this mod. Nothing was downloaded.
 
+The models `bong`, `stem`, `column`, `bubbles` and `froth` in `assets/use` were made for this mod as well.
+
 # Strong bottles, glasses and throat sounds
 
 The labels and pictures of the strong bottles and of the empty glasses were made for this mod. The coughing and breathing sounds are calculated in `src/features/throat.hpp`. Nothing was downloaded.
+
+The black market app icon in `assets/attach/market` was drawn for this mod. No outside picture is used.
+
+## Places
+
+- Hillside Range: building, fences, targets and signs made for this mod. Props and surfaces from Poly Haven, all licence CC0. Changed: reduced, joined into one model, made smaller.
+  - "Ammo Box" by DanKit, https://polyhaven.com/a/ammo_box
+  - "Barrel 03" by Serhii Khromov, https://polyhaven.com/a/barrel_03
+  - "Cardboard Box 01" by Rahul Chaudhary, https://polyhaven.com/a/cardboard_box_01
+  - "Metal Jerrycan" by Sean Buckley, https://polyhaven.com/a/metal_jerrycan
+  - "Old Military Crate" by Jack Mavar, https://polyhaven.com/a/old_military_crate
+  - "Old Tyre" by MP, https://polyhaven.com/a/old_tyre
+  - "Plastic Monobloc Chair 01" by Kuutti Siitonen, https://polyhaven.com/a/plastic_monobloc_chair_01
+  - "Security Light" by Maximilian Schuster, https://polyhaven.com/a/security_light
+  - "Trashbag" by Benny Weimer, https://polyhaven.com/a/trashbag
+  - "Utility Box 01" by James Ray Cock, https://polyhaven.com/a/utility_box_01
+  - "Wooden Crate 02" by James Ray Cock and Jurita Burger, https://polyhaven.com/a/wooden_crate_02
+  - "Brown Planks 09" by Rob Tuytel, https://polyhaven.com/a/brown_planks_09
+  - "Gravel Ground 01" by Rob Tuytel, https://polyhaven.com/a/gravel_ground_01
+  - "Green Metal Rust" by Rob Tuytel, https://polyhaven.com/a/green_metal_rust
+  - "Plywood" by Rob Tuytel, https://polyhaven.com/a/plywood
+  - "Rusty Painted Metal" by Amal Kumar, https://polyhaven.com/a/rusty_painted_metal
+  - "Stony Dirt Path" by eye-candy.xyz, https://polyhaven.com/a/stony_dirt_path
+  - "Weathered Planks" by Dario Barresi and Dimitrios Savva, https://polyhaven.com/a/weathered_planks
+  - "Worn Corrugated Iron" by Jenelle van Heerden and Dimitrios Savva, https://polyhaven.com/a/worn_corrugated_iron
+- Back Lot Salvage: building, fences and signs made for this mod. Uses surfaces and props of the range and these from Poly Haven, all licence CC0, changed in the same way.
+  - "Bench Vice 01" by Yann Kervran and Antanas Kep, https://polyhaven.com/a/bench_vice_01
+  - "Covered Car" by MP, https://polyhaven.com/a/covered_car
+  - "Metal Tool Chest" by Yann Kervran and John Hutcheson, https://polyhaven.com/a/metal_tool_chest
+  - "Old Drill Press" by Harsh Vardhan Singh, https://polyhaven.com/a/old_drill_press
+  - "Portable Welding Cart" by Georgii Gorbunov, https://polyhaven.com/a/portable_welding_cart
+  - "Rusted Wheel Rim 01" by John Hutcheson, https://polyhaven.com/a/rusted_wheel_rim_01
+  - "Steel Frame Shelves 01" by James Ray Cock, https://polyhaven.com/a/steel_frame_shelves_01
+  - "Wooden Table 02" by Serhii Khromov, https://polyhaven.com/a/wooden_table_02
+  - "Concrete Block Wall" by Charlotte Baglioni, https://polyhaven.com/a/concrete_block_wall
+  - "Concrete Floor Worn 001" by Dimitrios Savva and Rico Cilliers, https://polyhaven.com/a/concrete_floor_worn_001
+- Fight nights (`assets/fights`): ring, lamp stands and layout made for this mod. Uses the tyre, security light, crate, jerrycan, chair, barrel and rusty metal of the range above, nothing new was downloaded.
+- The Undertow (`assets/club`) and the casino back room (`assets/backroom`): made for this mod, plain colours only, no outside model or texture. The club music is a track the game already has in memory. It is not copied or shipped.
+
+## Raid defences
+
+- Alarm box, security camera, door straps, gun board, peg, trophy cup and the Security app icon: modelled and drawn for this mod. No outside model or texture is used.
+
+## Break-in tools
+`robbery/leet_break_tools.png` is a recoloured copy of the first aid kit icon made for this mod.
+
+## Bar
+
+- Bar counter and its walnut surface (assets/bar): modelled and computed for this mod. No outside model or texture is used.
+- Roulette tables (`assets/roulette`, `assets/places/tex/roulette_*`): based on "Casino Roulette Table" by cephei, Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/), http://www.blendswap.com/blends/view/72520. Changed by us: glass and its holders left out, size and proportions fitted to our wheel, arm rest, brass trim, chips and base mouldings added, wheel rebuilt round our ball track, all pictures replaced. All pictures (wood, cloth, leather, numbers, chips) are our own, none of the original ones are used. The numbers are set in Noto Sans (SIL Open Font License).
+
+## Car sounds
+Cut from recordings on freesound.org, all in the public domain (CC0 1.0): 488956 by sv650nut, 535944 by marksayer, 535038 by FreeCarSoundsGaming, 339703 and 339137 by FFKoenigsegg20012017, 332636 by Superhollyward, 478756 by richwise, 484191 by Janosch-JR, 540179 by SubwaySandwitch420, 797835 by modusmogulus, 71738 and 71740 by audible-edge, 351380 by Kinoton, 180933 by jc144940, 659544 by EwanPenman11.

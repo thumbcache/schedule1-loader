@@ -1,4 +1,5 @@
 #include "cars.hpp"
+#include "garage.hpp"
 #include "module.hpp"
 #include "style.hpp"
 #include <algorithm>
@@ -49,6 +50,18 @@ static bool hooked, hosting;
 std::string styleOf(Object* vehicle) {
     auto it = worn.find(vehicle);
     return it != worn.end() && it->second && designOf(*it->second) ? designOf(*it->second)->id : "";
+}
+
+const Skin* skinOf(Object* vehicle) {
+    auto it = worn.find(vehicle);
+    return it != worn.end() ? it->second.get() : nullptr;
+}
+
+bool offered(bool host) { return enabled && (host ? hooked : published.rfind("1;", 0) == 0); }
+
+std::vector<Surface> surfacesOf(Object* vehicle) {
+    auto it = worn.find(vehicle);
+    return surfaces(vehicle, it == worn.end() ? nullptr : it->second.get());
 }
 
 static Class* cManager() { return il::cls("ScheduleOne.Vehicles", "VehicleManager"); }
@@ -275,6 +288,7 @@ static void match(const std::vector<Object*>& vehicles, bool host) {
         }
         if (!trunkShut(v)) continue;
         if (has) {
+            garage::release(v);
             undress(*it->second);
             worn.erase(it);
         }
@@ -284,6 +298,7 @@ static void match(const std::vector<Object*>& vehicles, bool host) {
             continue;
         }
         budget--;
+        garage::release(v);
         if (auto skin = wear(v, *want)) {
             worn[v] = skin;
             logf("cars: %s on %s", want->id, want->base);

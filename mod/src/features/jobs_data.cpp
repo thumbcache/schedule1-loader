@@ -73,6 +73,11 @@ const std::vector<Car>& cars = *new std::vector<Car>{
     {"dinkler", "Dinkler", 50, 2}, {"hounddog", "Hounddog", 70, 3}, {"cheetah", "Cheetah", 110, 5},
 };
 
-const Contact contacts[kinds] = {{"Odette Marsh", "Parcels"}, {"Grant Loomis", "Repossessions"}, {"Rico Vance", "Street races"}};
-const char* const kindNames[kinds] = {"Parcel run", "Repossession", "Street race"};
+const std::vector<Runaway>& runaways = *new std::vector<Runaway>{
+    {"Eddie Crane", "skipped bail", true}, {"Wanda Pike", "sold cars that were not hers", false}, {"Lenny Holt", "emptied a safe", true},
+    {"Opal Reeve", "forged half the checks in town", false}, {"Curtis Boone", "ran from a court date", true}, {"Dale Mercer", "robbed a delivery van", true},
+};
+
+const Contact contacts[kinds] = {{"Odette Marsh", "Parcels"}, {"Grant Loomis", "Repossessions"}, {"Rico Vance", "Street races"}, {"Marlene Teague", "Bounties"}};
+const char* const kindNames[kinds] = {"Parcel run", "Repossession", "Street race", "Bounty hunt"};
 }
