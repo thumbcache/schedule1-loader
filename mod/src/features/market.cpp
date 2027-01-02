@@ -33,6 +33,11 @@ void order(const std::string& id, float price) {
 
 bool hotCar(Object* car) { return loaded && isHotCar(board, car, host); }
 
+static int day();
+void stolen(Object* car) {
+    if (host && loaded) stealCar(board, car, day());
+}
+
 static Object* bank() { return il::singleton(il::cls("ScheduleOne.Money", "MoneyManager")); }
 static Object* clock() { return il::singleton(il::cls("ScheduleOne.GameTime", "TimeManager")); }
 static float balance() { return bank() ? il::value(il::call(bank(), "get_onlineBalance"), 0.f) : 0; }

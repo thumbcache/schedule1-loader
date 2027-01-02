@@ -5,7 +5,7 @@
 struct Object;
 
 namespace drugs {
-enum class Family { Plain, Vial, Blotter, Pill, Ketamine, Hash, Dmt, Edible, Vape };
+enum class Family { Plain, Vial, Blotter, Pill, Ketamine, Hash, Dmt, Edible, Vape, Coke, Heroin, Crack };
 struct Look {
     Family family = Family::Plain;
     int art = -1;
@@ -25,6 +25,7 @@ std::string idOf(Object* definition);
 const Kind* kindOf(Family family);
 const Art& variant(const Look& look);
 int variantOf(Family family, int pair);
+inline bool keepsLook(Family f) { return f == Family::Coke || f == Family::Heroin || f == Family::Crack; }
 Look otherLook(const std::string& productId);
 Look entered(const std::string& productId, const std::string& mixerId, bool always = false);
 

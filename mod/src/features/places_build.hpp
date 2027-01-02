@@ -12,10 +12,13 @@ struct Built {
     il::Held root, prompt, label;
     std::vector<std::pair<int, float>> felled;
     bool inForest = false;
-    std::vector<il::Held> plates, lamps, rustles;
-    Lawn lawn;
+    std::vector<il::Held> plates, lamps, rustles, walls, pieces;
+    size_t gaps = 0;
+    std::vector<int> dark, lifted;
+    Lawn lawn, ground;
     int step = 0;
     float glow = -1;
+    std::vector<float> levels, powers;
     bool failed = false, done = false;
 };
 
@@ -25,9 +28,14 @@ inline Spot spot(Vec3 v) { return {v.x, v.y, v.z}; }
 inline Vec3 vec(Spot s) { return {s.x, s.y, s.z}; }
 void buildStep(const Place& p, Built& b);
 void remove(Built& b);
+void sink(const Place& p, Built& b);
+void pierce(const Place& p, Built& b, const std::vector<Gap>& gaps);
+void snuff(Built& b, int lamp, bool out);
+void lift(Built& b, int solid, bool gone);
 bool tend(const garden::Plan& p, Built& b);
 void untend(Built& b);
 void lamps(const Place& p, Built& b, float strength, bool bulbs = true);
+void lampsNear(const Place& p, Built& b, float strength, Spot feet, float dt);
 void tilt(Built& b, int plate, float degrees);
 float nightAt(int clock);
 Object* chalk();

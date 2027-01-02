@@ -193,7 +193,7 @@ static void inject(float t, Scene& s) {
     float in = ramp(t, 0, 0.45f), out = ramp(t, 2.35f, 2.95f), pull = ramp(t, 0.6f, 0.85f), lowering = ramp(t, 0.9f, 1.28f) * (1 - ramp(t, 2.3f, 2.6f)), press = ramp(t, 1.34f, 1.44f) * (1 - ramp(t, 2.25f, 2.4f));
     V low{0.05f, -0.15f, 0.05f}, shown{0.016f, -0.036f, 0.09f}, leg{0.027f, -0.048f, 0.079f};
     V up = unit(mix(V{0.32f, 0.94f, -0.12f}, V{-0.03f, 0.96f, -0.27f}, lowering));
-    V at = mix(mix(mix(low, shown, in), leg, lowering), low, out) - up * (0.0042f * press) + V{0.0003f * std::sin(t * 41), 0, 0} * press;
+    V at = mix(mix(mix(low, shown, in), leg, lowering), low, out) - up * (0.0042f * press) + V{0.0003f * std::sin(t * 41) + 0.0007f * std::sin(t * 6.1f), 0.0006f * std::sin(t * 4.7f), 0.0004f * std::sin(t * 37)} * press;
     V tip = at - up * 0.0165f;
     s.shown[Left] = s.shown[Right] = true;
     s.elbow[Left] = {-0.18f, -0.132f, 0.042f}, s.elbow[Right] = mix(V{0.173f, -0.104f, 0.034f}, V{0.187f, -0.086f, 0.028f}, lowering);
@@ -206,7 +206,8 @@ static void inject(float t, Scene& s) {
     s.grip[Left] = rod(Left, cap + up * 0.002f, up, V{0.73f, -0.31f, -0.6f}, 90, 52, 12);
     s.grip[Left].wrap = 0.0045f;
     if (gone < 0.98f) s.add(InjectorCap, {pull > 0 ? cap : tip, yz(up, V{0, 0, -1})});
-    s.view = {(20 * lowering + 5 * in * (1 - lowering)) * (1 - out) + 0.8f * press, 0, 0.6f * press};
+    float jab = pulse(t, 1.34f, 1.44f, 1.85f), ease = ramp(t, 1.75f, 2.25f);
+    s.view = {(20 * lowering + 5 * in * (1 - lowering)) * (1 - out) + 0.8f * press - 2.6f * jab - 2 * ease * (1 - out), 0.7f * jab * std::sin(t * 31), 0.6f * press + 1.8f * jab + 0.5f * press * std::sin(t * 5.2f)};
 }
 
 Scene sceneAt(const Look& l, float t) {

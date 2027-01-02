@@ -86,7 +86,7 @@ static bool runAway(Person& p) {
 
 static bool attack(Person& p) {
     Object* behaviour = il::get<Object*>(behaviours(p), "CombatBehaviour", nullptr);
-    Object* who = il::alive(p.target.object) ? p.target.object : nearestPlayer(spot(p.npc.object));
+    Object* who = il::alive(p.target.object) ? p.target.object : p.chosen ? nullptr : nearestPlayer(spot(p.npc.object));
     if (!il::alive(behaviour) || !who) return false;
     il::call(behaviour, "SetTargetAndEnable_Server", {il::call(who, "get_NetworkObject")});
     return true;
@@ -131,7 +131,7 @@ static void walkOff(Person& p) {
 
 void obey(Person& p) {
     if (p.order == Order::Flee && !p.sent) return void(p.sent = runAway(p));
-    if (p.order == Order::Fight && !p.sent) return void(p.sent = attack(p));
+    if (p.order == Order::Fight && !p.sent) return void(p.sent = attack(p) || p.chosen);
     if (reacting(p)) return;
     if (p.order == Order::Walk) keepWalking(p);
     if (p.order == Order::Follow) keepFollowing(p);

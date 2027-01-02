@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <set>
 
 namespace places {
 static Class* unity(const char* name) { return il::cls("UnityEngine", name); }
@@ -83,10 +84,40 @@ static Object* lent(std::string name) {
     return nullptr;
 }
 
+static const std::map<std::string, std::array<float, 3>> fineTones = {
+    {"plaster", {0.888f, 0.888f, 0.888f}},
+    {"wood", {0.642f, 0.610f, 0.563f}},
+    {"metal", {0.724f, 0.724f, 0.724f}},
+    {"plastic", {0.829f, 0.829f, 0.829f}},
+    {"glaze", {0.891f, 0.891f, 0.891f}},
+    {"fabric", {0.536f, 0.536f, 0.536f}},
+    {"leather", {0.689f, 0.689f, 0.689f}},
+    {"carpet", {0.486f, 0.486f, 0.486f}},
+    {"card", {0.721f, 0.721f, 0.721f}},
+    {"concrete", {0.542f, 0.542f, 0.542f}},
+};
+
+static Object* fine(const std::string& name) {
+    size_t cut = name.rfind('-');
+    std::string kind = name.substr(5, cut - 5), file = "insides/fine/" + kind;
+    auto tone = fineTones.find(kind);
+    if (cut <= 5 || tone == fineTones.end()) return nullptr;
+    unsigned rgb = (unsigned)std::strtoul(name.c_str() + cut + 1, nullptr, 16);
+    float c[3];
+    for (int i = 0; i < 3; i++) {
+        float v = float(rgb >> (16 - 8 * i) & 255) / 255, line = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        line = std::min(line / tone->second[i], 1.f);
+        c[i] = line <= 0.0031308f ? line * 12.92f : 1.055f * std::pow(line, 1 / 2.4f) - 0.055f;
+    }
+    Object* made = models::detailed(donors.solid.object, file + ".ltex", file + "_n.ltex", file + "_m.ltex", c[0], c[1], c[2]);
+    return made ? made : painted("paint-" + name.substr(cut + 1));
+}
+
 static Object* materialFor(const std::string& name) {
     if (name.rfind("own-", 0) == 0) return lent(name.substr(4));
     Object* solid = donors.solid.object;
     if (isGlow(name)) return glowMaterial();
+    if (name.rfind("fine-", 0) == 0) return fine(name);
     if (name == "brass") return models::material(solid, "", 0.66f, 0.47f, 0.2f, 0.9f, 0.62f);
     if (name == "cable") return models::material(solid, "", 0.03f, 0.03f, 0.03f, 0, 0.35f);
     if (name == "chain") return il::alive(donors.holes.object) ? models::material(donors.holes.object, "places/tex/chain.png", 1, 1, 1, 0.5f, 0.4f) : nullptr;
@@ -94,6 +125,11 @@ static Object* materialFor(const std::string& name) {
     if (Object* plain = painted(name)) return plain;
     if (name == "clear") return panes::look(panes::Clear);
     if (name.rfind("lit-", 0) == 0) return models::material(il::alive(donors.bright.object) ? donors.bright.object : solid, "insides/tex/" + name.substr(4) + ".png", 1.6f, 1.6f, 1.6f, 0, 0.5f);
+    static const std::set<std::string> raised = {"in-check_floor", "in-tile_blue", "in-home_carpet", "in-paper_green", "in-paper_rose", "in-arcade_carpet"};
+    if (raised.count(name)) {
+        std::string file = "insides/tex/" + name.substr(3);
+        return models::detailed(solid, file + ".png", file + "_n.png", file + "_m.png");
+    }
     if (name.rfind("in-", 0) == 0) return models::material(solid, "insides/tex/" + name.substr(3) + ".png", 1, 1, 1, 0, 0.3f);
     std::string file = "places/tex/" + name;
     return models::detailed(solid, file + ".png", name == "signs" ? "" : file + "_n.png", file + "_m.png");
@@ -108,6 +144,7 @@ static bool attachLevel(const Place& p, Built& b, size_t i) {
     std::vector<Object*> materials;
     for (auto& name : l.materials) {
         Object* m = materialFor(name);
+        if (!m && name.rfind("own-", 0) == 0) logf("places: %s was not found, grey instead", name.c_str()), m = materialFor("paint-8a8883");
         if (!m) return logf("places: material %s is missing", name.c_str()), false;
         materials.push_back(m);
     }
@@ -130,10 +167,11 @@ static void switchLevels(const Place& p, Built& b) {
         Object* renderer = il::alive(child) ? il::call(child, "GetComponent", {il::typeOf(unity("MeshRenderer"))}, "Type") : nullptr;
         Object* one = il::newArray(unity("Renderer"), 1);
         if (!renderer || !one) return;
-        memcpy((char*)one + 0x20, &renderer, sizeof renderer);
+        il::put(one, 0, renderer);
         LevelEntry entry{p.levels[i].share, 0, one};
         memcpy((char*)list + 0x20 + i * sizeof entry, &entry, sizeof entry);
     }
+    il::stored(list, *(size_t*)((char*)list + 0x18) * sizeof(LevelEntry));
     il::call(group, "SetLODs", {list});
     il::call(group, "RecalculateBounds");
 }
@@ -151,8 +189,42 @@ static void solids(const Place& p, Built& b) {
     for (auto& s : p.solids) {
         Object* o = empty("solid", parent);
         place(o, vec(s.at), s.turn);
-        boxOn(o, vec(s.size));
+        b.walls.emplace_back().set(boxOn(o, vec(s.size)));
     }
+}
+
+void pierce(const Place& p, Built& b, const std::vector<Gap>& gaps) {
+    if (b.walls.size() != p.solids.size() || gaps.size() == b.gaps) return;
+    b.gaps = gaps.size();
+    for (auto& h : b.pieces)
+        if (il::alive(h.object)) il::callStatic(unity("Object"), "Destroy", {h.object}, "Object");
+    for (auto& h : b.pieces) h.set(nullptr);
+    b.pieces.clear();
+    for (size_t i = 0; i < p.solids.size(); i++) {
+        if (!il::alive(b.walls[i].object) || std::find(b.lifted.begin(), b.lifted.end(), (int)i) != b.lifted.end()) continue;
+        auto parts = carve(p.solids[i], gaps);
+        bool whole = parts.size() == 1 && parts[0].size.x == p.solids[i].size.x && parts[0].size.y == p.solids[i].size.y && parts[0].size.z == p.solids[i].size.z;
+        il::call(b.walls[i].object, "set_enabled", {&whole});
+        if (whole) continue;
+        for (auto& s : parts) {
+            Object* o = empty("solid", transformOf(b.root.object));
+            place(o, vec(s.at), s.turn), boxOn(o, vec(s.size));
+            b.pieces.emplace_back().set(o);
+        }
+    }
+}
+
+static bool in(const std::vector<int>& all, size_t i) { return std::find(all.begin(), all.end(), (int)i) != all.end(); }
+static void mark(std::vector<int>& all, int i, bool yes) {
+    std::erase(all, i);
+    if (yes) all.push_back(i);
+}
+void snuff(Built& b, int lamp, bool out) { mark(b.dark, lamp, out), b.glow = -1, b.powers.clear(); }
+void lift(Built& b, int solid, bool gone) {
+    if (solid < 0 || solid >= (int)b.walls.size()) return;
+    bool solidNow = !gone;
+    mark(b.lifted, solid, gone);
+    if (il::alive(b.walls[(size_t)solid].object)) il::call(b.walls[(size_t)solid].object, "set_enabled", {&solidNow});
 }
 
 static void plates(const Place& p, Built& b) {
@@ -212,15 +284,29 @@ float nightAt(int clock) {
 void lamps(const Place& p, Built& b, float strength, bool bulbs) {
     if (std::fabs(strength - b.glow) < 0.01f) return;
     b.glow = strength;
+    b.levels.clear(), b.powers.clear();
     for (size_t i = 0; i < b.lamps.size() && i < p.lamps.size(); i++) {
         if (!il::alive(b.lamps[i].object)) continue;
-        float power = p.lamps[i].strength * strength;
+        float power = in(b.dark, i) ? 0 : p.lamps[i].strength * strength;
         il::call(b.lamps[i].object, "set_intensity", {&power});
-        active(objectOf(b.lamps[i].object), strength > 0);
+        active(objectOf(b.lamps[i].object), power > 0);
     }
     if (!bulbs) return;
     float color[4] = {0.5f + 1.5f * strength, 0.49f + 1.21f * strength, 0.46f + 0.74f * strength, 1};
     if (Object* m = glowMaterial()) il::call(m, "SetColor", {il::str("_BaseColor"), color}, "String,Color");
+}
+
+void lampsNear(const Place& p, Built& b, float strength, Spot feet, float dt) {
+    if (b.lamps.size() <= lampsLit || b.lamps.size() != p.lamps.size() || strength <= 0) return lamps(p, b, strength, false);
+    glowing(p.lamps, feet, dt, b.levels);
+    b.powers.resize(p.lamps.size(), -1), b.glow = strength;
+    for (size_t i = 0; i < p.lamps.size(); i++) {
+        float power = in(b.dark, i) ? 0 : p.lamps[i].strength * strength * b.levels[i];
+        if (!il::alive(b.lamps[i].object) || (std::fabs(power - b.powers[i]) < 0.01f && (power > 0) == (b.powers[i] > 0))) continue;
+        b.powers[i] = power;
+        il::call(b.lamps[i].object, "set_intensity", {&power});
+        active(objectOf(b.lamps[i].object), power > 0);
+    }
 }
 
 static int layerFor() {
@@ -456,6 +542,53 @@ static void regrow(Lawn& l) {
     l.data.set(nullptr), l.was.set(nullptr);
 }
 
+using SetHeights = void (*)(Object*, int, int, int, int, Object*);
+static SetHeights setHeights() {
+    static auto fn = (SetHeights)il::engine("UnityEngine.TerrainData::Internal_SetHeights");
+    return fn;
+}
+
+static Object* readHeights(const Lawn& l) {
+    int x = l.x, z = l.z, wide = l.wide, deep = l.deep;
+    return il::call(l.data.object, "GetHeights", {&x, &z, &wide, &deep}, "Int32,Int32,Int32,Int32");
+}
+
+void sink(const Place& p, Built& b) {
+    Lawn& l = b.ground;
+    if (il::alive(l.data.object) || p.solids.empty() || !setHeights()) return;
+    float far_ = 0;
+    for (auto& s : p.solids) far_ = std::max(far_, std::hypot(s.at.x, s.at.z) + std::hypot(s.size.x, s.size.z) / 2);
+    for (Object* terrain : everything(unity("Terrain"))) {
+        Object* data = il::alive(terrain) ? il::call(terrain, "get_terrainData") : nullptr;
+        if (!il::alive(data)) continue;
+        Vec3 at = vec(transformOf(terrain), "get_position"), scale = vec(data, "get_heightmapScale");
+        int points = il::value(il::call(data, "get_heightmapResolution"), 0);
+        if (points < 33 || points > 8193 || scale.x < 0.01f || scale.y < 1 || scale.z < 0.01f) continue;
+        int x0 = int((p.at.x - far_ - at.x) / scale.x), z0 = int((p.at.z - far_ - at.z) / scale.z), x1 = int((p.at.x + far_ - at.x) / scale.x) + 1, z1 = int((p.at.z + far_ - at.z) / scale.z) + 1;
+        if (x0 < 0 || z0 < 0 || x1 >= points || z1 >= points) continue;
+        l.x = x0, l.z = z0, l.wide = x1 - x0 + 1, l.deep = z1 - z0 + 1, l.data.set(data);
+        Object *was = readHeights(l), *cut = readHeights(l);
+        if (!was || !cut || was == cut) return l.data.set(nullptr);
+        float* high = (float*)((char*)cut + 0x20);
+        int count = 0;
+        for (int z = 0; z < l.deep; z++)
+            for (int x = 0; x < l.wide; x++) {
+                float& here = high[z * l.wide + x];
+                float now = at.y + here * scale.y, low = groundCut(p, {at.x + (l.x + x) * scale.x, now, at.z + (l.z + z) * scale.z});
+                if (low < now) here = std::max(0.f, (low - at.y) / scale.y), count++;
+            }
+        if (!count) return l.data.set(nullptr);
+        l.was.set(was);
+        setHeights()(data, l.x, l.z, l.wide, l.deep, cut);
+        return logf("places: ground lowered at %d points under %s", count, p.id.c_str());
+    }
+}
+
+static void rise(Lawn& l) {
+    if (il::alive(l.data.object) && l.was.object && setHeights()) setHeights()(l.data.object, l.x, l.z, l.wide, l.deep, l.was.object);
+    l.data.set(nullptr), l.was.set(nullptr);
+}
+
 static void mowAll(const garden::Plan& p, Built& b) {
     if (p.grass.empty() || !setLayer()) return;
     Lawn& l = b.lawn;
@@ -543,7 +676,7 @@ void buildStep(const Place& p, Built& b) {
 
 void remove(Built& b) {
     replant(b);
-    regrow(b.lawn);
+    regrow(b.lawn), rise(b.ground);
     for (auto& r : b.rustles) active(r.object, true), r.set(nullptr);
     for (auto* many : {&b.plates, &b.lamps})
         for (auto& h : *many) h.set(nullptr);

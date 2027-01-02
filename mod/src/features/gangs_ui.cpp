@@ -41,7 +41,7 @@ static void incidentRow(const View& v, const Incident& i) {
     float w = ImGui::GetContentRegionAvail().x / G;
     ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + 4 * G, p.y + 52 * G}, tone(crewList[i.gang].colour));
     line(p, 16, 17, fit(about(v.board, i), 14, (w - 110) * G), 14);
-    line(p, 16, 37, i.kind == Kind::Challenge ? "Go there and hold it, or your grip slips" : "Beat them and your dealer gets it back", 12, faint);
+    line(p, 16, 37, i.kind == Kind::Takeover ? "Go there and beat them, and the street is yours" : i.kind == Kind::Challenge ? "Go there and hold it, or your grip slips" : "Beat them and your dealer gets it back", 12, faint);
     right(p, w - 14, 17, i.busy ? "Now" : std::to_string(i.hours) + (i.hours == 1 ? " hour" : " hours"), 14, i.busy || i.hours < 3 ? 0xFF6161 : warm);
     below(p, 57);
 }
@@ -58,6 +58,12 @@ static void streetRow(const View& v, int s) {
     line(p, 14, 34, under, 12, h.stolen ? 0xFF6161 : h.owner == 0 ? mine : faint);
     line(p, 200, 15, owned(v.board, s), 14, colourOf(h.owner));
     bar({p.x + 200 * G, p.y + 29 * G}, (w - 290) * G, 7 * G, h);
+    if (v.host && !v.waiting && canTake(v.board, v.open, s)) {
+        ImGui::PushID(s);
+        ImGui::SetCursorScreenPos({p.x + (w - 186) * G, p.y + 4 * G});
+        if (press("Take over", {92 * G, 21 * G}, Press::Main, 12)) act("take " + std::to_string(s));
+        ImGui::PopID();
+    }
     right(p, w - 14, 15, std::to_string((int)(h.share[0] + 0.5f)) + "%", 14);
     right(p, w - 14, 34, "yours", 12, faint);
     below(p, 50);
@@ -115,7 +121,7 @@ static void gangsPage(const View& v) {
     if (!v.ready || !v.board.begun) return hintText("Nothing to tell yet.");
     for (int i = 0; i < crews; i++) gangRow(v, i);
     hintText("Dealing on a gang's street makes them angry. Angry gangs hit first. They calm down when left alone.");
-    hintText("Deals alone win a street that nobody holds. A gang's street takes won fights too.");
+    hintText("Deals alone win a street that nobody holds. Use Take over in the Streets list to fight a gang for theirs: you need 15% there, or a street of yours next to it.");
     ImVec2 p = gameRow("Fights won and lost");
     right(p, ImGui::GetContentRegionAvail().x / G - 14, 17, std::to_string(v.board.won) + " / " + std::to_string(v.board.lost), 14);
     ImGui::Dummy({1, 30 * G});

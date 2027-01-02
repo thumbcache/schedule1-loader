@@ -82,6 +82,8 @@ void optionRows() {
     tick("Roadblocks after serious crimes", options.roadblocks);
     tick("Price on your head", options.bounties);
     tick("Detectives and undercover buyers", options.plain);
+    tick("SWAT at four stars", options.swat);
+    tick("Police helicopter", options.heli);
     int index = 0;
     for (size_t i = 0; i < keys.size(); i++)
         if (keys[i][0] == options.key) index = (int)i;

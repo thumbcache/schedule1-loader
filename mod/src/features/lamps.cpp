@@ -1,10 +1,12 @@
 #include "lamps.hpp"
+#include "exhaust.hpp"
 #include "frame.hpp"
 #include "glass_break.hpp"
 #include "lamps_core.hpp"
 #include "models.hpp"
 #include "module.hpp"
 #include "places_build.hpp"
+#include "sparks.hpp"
 #include <memory>
 #include <random>
 
@@ -121,7 +123,7 @@ static void spray(Vec3 at, Vec3 way) {
     }
 }
 
-void sparks(Vec3 at, Vec3 way) { spray(at, way); }
+void sparks(Vec3 at, Vec3 way) { ::sparks::burst({at.x, at.y, at.z}, {way.x, way.y, way.z}, 45); }
 
 static void darken(Lamp& l, Vec3 way) {
     if (l.broken || !il::alive(l.light.object)) return;
@@ -184,7 +186,13 @@ static void tip(Post& p, float dt) {
     p.time += dt;
     Quat lean = around({p.way.z, 0, -p.way.x}, fallen(p.time) * 0.0174533f), q = panes::times(lean, around({0, 1, 0}, p.yaw));
     il::call(places::transformOf(p.made.object), "set_rotation", {&q});
-    if (landed) panes::play(panes::Noise::Fall, p.foot + p.way * 5, 1, 2);
+    if (!landed) return;
+    panes::play(panes::Noise::Fall, p.foot + p.way * 5, 1, 2);
+    for (float along : {1.5f, 3.f, 4.5f, 6.f}) {
+        Vec3 at = p.foot + p.way * along;
+        exhaust::dust(at.x, at.y + 0.05f, at.z, 0, 1, 0, 0.9f);
+    }
+    ::sparks::burst({p.foot.x + p.way.x * 5, p.foot.y + 0.1f, p.foot.z + p.way.z * 5}, {0, 1, 0}, 40);
 }
 
 static void hit(Vec3 from, Vec3 way, float range) {

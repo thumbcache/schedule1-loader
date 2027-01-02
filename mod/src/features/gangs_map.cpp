@@ -1,4 +1,6 @@
 #include "gangs.hpp"
+#include "gangs_turf.hpp"
+#include <cstring>
 #include "il2cpp.hpp"
 
 namespace gangs {
@@ -70,7 +72,93 @@ static void refresh(Label& l, int owner, const std::string& text) {
     show(l.object.object, true);
 }
 
+static il::Held area, areaPart, sheetPicture;
+static Turf turf;
+static std::string drawn;
+static constexpr int fine = 384;
+
+static Flat mapped(Object* tool, float x, float z, bool& ok) {
+    Vec3 at{x, 0, z};
+    Object* got = il::call(tool, "GetMapPosition", {&at});
+    ok &= got != nullptr;
+    return il::value(got, Flat{});
+}
+
+static bool buildArea() {
+    static DWORD last;
+    if (il::alive(area.object)) return true;
+    if (GetTickCount() - last < 3000) return false;
+    last = GetTickCount();
+    Object *tool = il::singleton(il::cls("ScheduleOne.Map", "MapPositionUtility")), *app = il::singleton(il::cls("ScheduleOne.UI.Phone.Map", "MapApp"));
+    Object* place = il::alive(app) ? il::call(app, "get_PoIContainer") : nullptr;
+    if (!il::alive(tool) || !il::alive(place)) return false;
+    bool ok = true, world = false, off = false;
+    Sheet s;
+    s.at = mapped(tool, 0, 0, ok);
+    Flat x = mapped(tool, 100, 0, ok), z = mapped(tool, 0, 100, ok);
+    s.right = {(x.x - s.at.x) / 100, (x.y - s.at.y) / 100}, s.forward = {(z.x - s.at.x) / 100, (z.y - s.at.y) / 100};
+    if (!ok || !sound(s)) return false;
+    Flat low{0.5f, 0.5f}, high = low, half = low;
+    if (int first = 0; il::value(il::call(place, "get_childCount"), 0) > 0)
+        if (Object* icon = il::call(place, "GetChild", {&first}); il::alive(icon)) low = il::value(il::call(icon, "get_anchorMin"), low), high = il::value(il::call(icon, "get_anchorMax"), high);
+    if (!turf.size) turf = survey(s, fine);
+    Object* made = il::create(unity("GameObject"));
+    if (made) il::call(made, ".ctor", {il::str("leet turf")}, "String", &ok);
+    Object* part = ok && made ? il::call(made, "AddComponent", {il::typeOf(il::cls("UnityEngine.UI", "RawImage"))}, "Type") : nullptr;
+    Object* t = il::alive(part) ? transformOf(made) : nullptr;
+    if (!il::alive(t)) return false;
+    area.set(made), areaPart.set(part);
+    Flat size{turf.high.x - turf.low.x, turf.high.y - turf.low.y}, mid{(turf.high.x + turf.low.x) / 2, (turf.high.y + turf.low.y) / 2};
+    il::call(t, "SetParent", {place, &world}, "Transform,Boolean");
+    il::call(t, "set_anchorMin", {&low}), il::call(t, "set_anchorMax", {&high}), il::call(t, "set_pivot", {&half});
+    il::call(t, "set_anchoredPosition", {&mid}), il::call(t, "set_sizeDelta", {&size});
+    il::call(t, "SetAsFirstSibling");
+    il::call(part, "set_raycastTarget", {&off});
+    show(made, false);
+    drawn.clear();
+    logf("gangs: map areas ready, %.0f x %.0f", size.x, size.y);
+    return true;
+}
+
+static bool fillArea(const std::vector<Shade>& how) {
+    int size = fine, rgba = 4, keep = 32;
+    bool mips = false, linear = false, sealed = false, ok = true;
+    if (!il::alive(sheetPicture.object)) {
+        Object* made = il::create(unity("Texture2D"));
+        if (made) il::call(made, ".ctor", {&size, &size, &rgba, &mips, &linear}, "Int32,Int32,TextureFormat,Boolean,Boolean", &ok);
+        if (!made || !ok) return false;
+        il::call(made, "set_hideFlags", {&keep});
+        sheetPicture.set(made);
+    }
+    auto bytes = paintTurf(turf, how);
+    Object* raw = il::newArray(il::cls("System", "Byte"), bytes.size());
+    if (!raw) return false;
+    memcpy((char*)raw + 0x20, bytes.data(), bytes.size());
+    il::call(sheetPicture.object, "LoadRawTextureData", {raw}, "Byte[]", &ok);
+    if (ok) il::call(sheetPicture.object, "Apply", {&mips, &sealed}, "Boolean,Boolean", &ok);
+    if (ok) il::call(areaPart.object, "set_texture", {sheetPicture.object});
+    return ok;
+}
+
+static void showAreas(const Board& b, const World& w, bool wanted) {
+    if (!wanted || !b.begun) {
+        if (il::alive(area.object) && !drawn.empty()) show(area.object, false), drawn.clear();
+        return;
+    }
+    if (!buildArea()) return;
+    auto how = shades(b, w.open);
+    std::string now;
+    for (auto& s : how) now += char('a' + s.owner + 1), now += char('a' + s.rival + 1);
+    if (now == drawn) return;
+    drawn = now;
+    bool ok = fillArea(how);
+    show(area.object, ok);
+    static bool told;
+    if (!told || !ok) told = true, logf("gangs: map areas painted %s", ok ? "ok" : "failed");
+}
+
 void showMap(const Board& b, const World& w, bool wanted) {
+    showAreas(b, w, wanted);
     if (!wanted && !holder.object) return;
     if (!build()) return;
     for (int s = 0; s < (int)streets.size(); s++) {
@@ -80,6 +168,11 @@ void showMap(const Board& b, const World& w, bool wanted) {
 }
 
 void clearMap() {
+    for (il::Held* h : {&area, &sheetPicture}) {
+        if (il::alive(h->object)) il::callStatic(unity("Object"), "Destroy", {h->object}, "Object");
+        h->set(nullptr);
+    }
+    areaPart.set(nullptr), drawn.clear();
     for (auto& l : labels) l.object.set(nullptr), l.part.set(nullptr);
     labels.clear();
     if (il::alive(holder.object)) il::callStatic(unity("Object"), "Destroy", {holder.object}, "Object");

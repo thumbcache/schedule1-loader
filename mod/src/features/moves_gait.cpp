@@ -22,18 +22,6 @@ Figure mirrored(const Figure& f) {
     return m;
 }
 
-static Figure within(Figure f) {
-    for (int turn = 0; turn < 2; turn++) {
-        Body b = build(f);
-        for (int i = 0; i < 2; i++) {
-            V root = boneAt(b, i ? RightArm : LeftArm), line = f.hand[i].end - root;
-            float far_ = use::length(line), most = (sizes.upper + sizes.fore) * 0.985f;
-            if (far_ > most) f.hand[i].end = root + line * (most / far_);
-        }
-    }
-    return f;
-}
-
 struct Manner { float lean, bow, nod, roll, twist, sway, swing, elbow, apart, lift, bounce, toes; };
 static const Manner manners[3][styles] = {
     {{3, 2, 0, 1.5f, 5, 0.012f, 0.24f, 0.10f, 0.095f, 0.09f, 0.024f, 7},
@@ -101,7 +89,7 @@ Figure striding(const Gait& g) {
         f.hand[i] = {hand, {mirror * 0.42f, f.hips.y + 0.05f, -0.55f - behind}, handOn(use::mix(V{mirror * 0.05f, -1, 0.15f + arm}, V{-mirror * 0.15f, 0.35f + forward, 0.95f}, bent), {-mirror, 0, bent * 0.15f})};
     }
     f.curl = kind == 2 ? (g.style == 1 ? 12.f : 72.f) : kind == 1 ? 58.f : 26.f;
-    f = within(f);
+    f = loosened(within(f));
     if (float gone = build(f).missing; gone > 0) f.hips.y -= gone * 1.25f;
     return f;
 }
@@ -113,7 +101,7 @@ Figure jumping(int style, float time, float rise, float speed) {
     f.pelvis = use::euler({use::mix(10, -2, up) + std::min(speed, 6.f) * 1.2f, 0, 0}), f.back = {use::mix(12, 2, up), 0, 0}, f.look = {use::mix(6, -8, up), 0, 0};
     struct Shape { V foot[2], hand[2]; float pitch[2]; };
     static const Shape shapes[jumps] = {
-        {{{-0.1f, 0.42f, 0.16f}, {0.1f, 0.34f, 0.08f}}, {{-0.4f, 1.28f, 0.28f}, {0.4f, 1.22f, 0.3f}}, {22, 30}},
+        {{{-0.1f, 0.34f, 0.12f}, {0.1f, 0.2f, -0.1f}}, {{-0.4f, 1.28f, 0.28f}, {0.4f, 1.22f, 0.3f}}, {22, 30}},
         {{{-0.09f, 0.3f, -0.42f}, {0.09f, 0.42f, 0.42f}}, {{-0.3f, 1.3f, 0.42f}, {0.36f, 1.0f, -0.22f}}, {62, -4}},
         {{{-0.1f, 0.24f, -0.1f}, {0.1f, 0.2f, -0.14f}}, {{-0.28f, 1.68f, 0.3f}, {0.28f, 1.66f, 0.32f}}, {48, 50}},
         {{{-0.1f, 0.52f, 0.3f}, {0.1f, 0.18f, -0.16f}}, {{-0.42f, 1.02f, -0.12f}, {0.34f, 1.46f, 0.38f}}, {10, 52}}};
@@ -122,11 +110,11 @@ Figure jumping(int style, float time, float rise, float speed) {
         float mirror = i ? 1.f : -1.f;
         V foot = use::mix({mirror * 0.1f, 0.12f, -0.05f}, s.foot[i], open), down{mirror * 0.11f, 0.16f, 0.12f - mirror * 0.05f};
         f.foot[i] = {use::mix(foot, down, land), {mirror * 0.2f, 0.95f, 1.1f}, sole(mirror * 5, use::mix(use::mix(40, s.pitch[i], open), 8, land))};
-        V hand = use::mix(s.hand[i], V{mirror * 0.46f, 1.12f, 0.14f}, land);
+        V hand = use::mix(s.hand[i] + V{mirror * 0.02f * std::sin(time * 9), rise * -0.014f, std::sin(time * 7 + i * 2.f) * 0.03f}, V{mirror * 0.46f, 1.12f, 0.14f}, land);
         f.hand[i] = {hand, {mirror * 0.75f, 0.95f, -0.35f}, handOn({mirror * 0.25f, 0.45f, 0.8f}, {-mirror * 0.6f, -0.8f, 0.1f})};
     }
     f.curl = style == 1 || style == 3 ? 55 : 24;
-    return within(f);
+    return loosened(within(f));
 }
 
 Over overFor(float height, float speed, int roll) {
@@ -147,27 +135,27 @@ static Figure sideways(float top, float away, float share) {
     f.foot[1] = {use::mix(use::mix(V{0.14f, 0.12f, -0.14f}, V{0.44f, 0.56f, 0.24f}, over), V{0.13f, 0.14f, 0.24f}, land), {0.4f, 1.1f, 1}, sole(18 * over, use::mix(32, 4, over))};
     f.foot[0] = {use::mix(use::mix(V{-0.1f, 0.1f, -0.2f}, V{0.26f, 0.42f, -0.08f}, over), V{-0.1f, 0.16f, -0.2f}, land), {0.1f, 0.9f, 1.1f}, sole(0, use::mix(44, 26, over))};
     f.curl = 14;
-    return within(f);
+    return loosened(within(f));
 }
 
 static Figure through(float top, float away, float share) {
     float tuck = use::ramp(share, 0.25f, 0.55f), out = use::ramp(share, 0.72f, 0.98f), folded = tuck * (1 - out);
     Figure f;
-    f.hips = {0, 0.9f, -0.06f};
+    f.hips = {0, 0.96f - 0.26f * folded, -0.06f};
     f.pelvis = use::euler({10 + 30 * folded, 0, 0}), f.back = {16 + 14 * folded, 0, 0}, f.look = {-18 - 14 * folded, 0, 0};
     float grip = std::clamp(top + 0.045f, 0.42f, 1.6f), let = std::max(use::ramp(0.86f - grip, 0, 0.3f), out);
     for (int i = 0; i < 2; i++) {
         float mirror = i ? 1.f : -1.f;
-        f.hand[i] = {use::mix(V{mirror * 0.3f, grip, std::clamp(away + 0.04f, 0.f, 0.42f)}, V{mirror * 0.4f, 0.98f, 0.1f}, let), {mirror * 0.75f, 1.15f, -0.25f}, handOn({mirror * -0.1f, -0.15f, 1}, {0, -1, -0.15f})};
-        V start{mirror * 0.11f, 0.11f, -0.16f}, tight{mirror * 0.09f, 0.5f, 0.2f}, land{mirror * 0.11f, 0.15f, 0.26f - mirror * 0.05f};
+        f.hand[i] = {use::mix(V{mirror * 0.3f, grip, std::clamp(away + 0.04f, 0.f, 0.42f)}, V{mirror * 0.38f, f.hips.y + 0.1f, 0.14f}, let), {mirror * 0.7f, f.hips.y + 0.3f, -0.45f}, use::mix(handOn({mirror * -0.1f, -0.15f, 1}, {0, -1, -0.15f}), handOn({mirror * 0.05f, -0.6f, 0.75f}, {-mirror, 0, 0.1f}), let)};
+        V start{mirror * 0.11f, 0.11f, -0.16f}, tight{mirror * 0.09f, 0.4f, 0.16f}, land{mirror * 0.11f, 0.125f, 0.08f - mirror * 0.05f};
         f.foot[i] = {use::mix(use::mix(start, tight, tuck), land, out), {mirror * 0.14f, 1.3f, 1}, sole(mirror * 4, use::mix(use::mix(40, 24, tuck), 0, out))};
     }
     f.curl = 12;
-    return within(f);
+    return loosened(within(f));
 }
 
 static Figure hurdling(float share) {
-    float open = use::ramp(share, 0.1f, 0.45f) * (1 - use::ramp(share, 0.75f, 1) * 0.6f);
+    float open = use::ramp(share, 0.1f, 0.45f) * (1 - use::ramp(share, 0.66f, 1) * 0.92f);
     Figure f;
     f.hips = {0, 0.91f, 0};
     f.pelvis = use::euler({10 + 12 * open, 0, 0}), f.back = {8 + 14 * open, -10 * open, 0}, f.look = {-12, 6 * open, 0};
@@ -176,7 +164,7 @@ static Figure hurdling(float share) {
     f.hand[0] = {{-0.26f, 1.2f, 0.28f + 0.24f * open}, {-0.6f, 0.95f, -0.2f}, handOn({0.1f, 0.25f, 0.95f}, {0.8f, -0.5f, 0})};
     f.hand[1] = {{0.38f, 1.05f, 0.05f - 0.25f * open}, {0.65f, 1.1f, -0.6f}, handOn({0.1f, 0.1f, 0.95f}, {-1, 0, 0})};
     f.curl = 50;
-    return within(f);
+    return loosened(within(f));
 }
 
 Figure overWith(Over over, float top, float away, float share) { return over == Over::Speed ? sideways(top, away, share) : over == Over::Through ? through(top, away, share) : hurdling(share); }

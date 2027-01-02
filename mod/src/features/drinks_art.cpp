@@ -1,5 +1,6 @@
 #include "drinks_art.hpp"
 #include "common.hpp"
+#include "packed_core.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <d3d11.h>
@@ -16,7 +17,7 @@ static std::map<std::string, ID3D11ShaderResourceView*> ready;
 
 static std::vector<char> readFile(const std::string& name) {
     std::ifstream in(std::filesystem::path(gameDir()) / L"leet-assets" / L"drinks" / (name + ".ltex"), std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    return packed::open({std::istreambuf_iterator<char>(in), {}});
 }
 
 static ID3D11ShaderResourceView* load(const std::string& name) {

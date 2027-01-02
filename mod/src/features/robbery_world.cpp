@@ -1,3 +1,5 @@
+#include "breakin.hpp"
+#include "doorburst.hpp"
 #include "frame.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
@@ -5,6 +7,8 @@
 #include "robbery.hpp"
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <set>
 
 namespace robbery {
 struct Clerk {
@@ -144,6 +148,12 @@ std::vector<Person> everyone() {
     return out;
 }
 
+static bool toolHeld(const Frame& f) {
+    Object* item = il::alive(f.inventory) ? il::call(f.inventory, "get_EquippedItem") : nullptr;
+    std::string id = item ? inv::idOf(item) : "";
+    return !id.empty() && std::any_of(locks::tools.begin(), locks::tools.end(), [&](auto& t) { return id == t.id; });
+}
+
 static int kitOf(const Frame& f) {
     int kit = 0;
     std::vector<Object*> slots;
@@ -162,6 +172,7 @@ Sight look(const Frame& f, const Board& b, const Flags& flags, int day) {
     prepare();
     Sight s;
     s.me = personOf(f.player);
+    s.toolInHand = toolHeld(f);
     s.kit = kitOf(f), s.tools = s.kit & (locks::Bar | locks::Smith);
     for (int i = 0; i < (int)shops.size(); i++) {
         Clerk* c = onDuty(i);
@@ -186,6 +197,14 @@ static void open(Object* door, bool host) {
     il::call(door, "SetIsOpen_Server", {&yes, &outside, &no});
 }
 
+static auto& burst = *new std::set<int>;
+void burstDoors(const Board& b) {
+    if (b.scenes.empty()) return burst.clear();
+    for (auto& s : b.scenes)
+        if (s.kind == Kind::Break && s.forced && s.loud && burst.insert(s.id).second)
+            if (const breakin::Front* front = breakin::frontOf(s.shop, -1)) doorburst::force(doorOf(s.shop), front->lock, -front->out);
+}
+
 void holdDoors(const Board& b, bool host) {
     for (auto& s : b.scenes)
         if (s.kind == Kind::Break && s.forced && s.shop < (int)town.fronts.size())
@@ -207,6 +226,30 @@ void quietDoor(bool busy) {
     town.quiet = busy;
 }
 
+void quietShop(int shop) {
+    static int now = -1;
+    static auto& hushed = *new std::vector<std::unique_ptr<il::Held>>;
+    if (shop == now) return;
+    bool on = true, off = false;
+    for (auto& h : hushed) {
+        if (il::alive(h->object)) il::call(h->object, "SetActive", {&on});
+        h->set(nullptr);
+    }
+    hushed.clear(), now = -1;
+    if (shop < 0 || shop >= (int)town.fronts.size()) return;
+    for (auto& d : town.fronts[shop].doors) {
+        if (!il::alive(d.object) || !within(spot(placeOf(d.object)), shops[shop].door, 2.5f)) continue;
+        now = shop;
+        Object* own = il::call(d.object, "get_gameObject");
+        for (Object* use : il::array(il::get<Object*>(d.object, "ExteriorIntObjs", nullptr))) {
+            Object* body = il::alive(use) ? il::call(use, "get_gameObject") : nullptr;
+            if (!il::alive(body) || il::nativePtr(body) == il::nativePtr(own) || !il::value(il::call(body, "get_activeSelf"), false)) continue;
+            il::call(body, "SetActive", {&off});
+            hushed.emplace_back(std::make_unique<il::Held>())->set(body);
+        }
+    }
+}
+
 void hands(int shop, bool up) {
     if (shop < 0 || shop * 2 + 1 >= (int)town.clerks.size()) return;
     for (int k = 0; k < 2; k++) {
@@ -220,6 +263,14 @@ void speak(int shop, const std::string& line) {
     Object* handler = c ? il::call(c->npc.object, "get_DialogueHandler") : nullptr;
     float seconds = 4;
     if (il::alive(handler)) il::call(handler, "ShowRawWorldspaceText", {il::str(line), &seconds});
+}
+
+bool pocket(int amount) {
+    if (amount <= 0 || inv::saving()) return false;
+    float balance = (float)amount;
+    bool yes = true, ok = false;
+    il::call(il::singleton(il::cls("ScheduleOne.Money", "MoneyManager")), "ChangeCashBalance", {&balance, &yes, &yes}, nullptr, &ok);
+    return ok;
 }
 
 bool putCash(const Frame& f, int amount, Spot at) {
@@ -239,9 +290,7 @@ bool putCash(const Frame& f, int amount, Spot at) {
         logf("robbery: cash cannot lie on the ground, the host gets it straight away");
     }
     if (!il::alive(f.player) || !within(personOf(f.player).at, at, 12)) return false;
-    bool yes = true, ok = false;
-    il::call(il::singleton(il::cls("ScheduleOne.Money", "MoneyManager")), "ChangeCashBalance", {&balance, &yes, &yes}, nullptr, &ok);
-    return ok;
+    return pocket(amount);
 }
 
 static Object* storeOf(const std::string& code) {
@@ -268,8 +317,9 @@ bool putGoods(int shop, Spot at, int dice) {
 }
 
 void clearWorld() {
+    burst.clear();
     for (auto& c : town.clerks) calm(c, false), c.npc.set(nullptr);
-    quietDoor(false);
+    quietDoor(false), quietShop(-1);
     for (auto& f : town.fronts) {
         f.zone.set(nullptr);
         for (auto& d : f.doors) d.set(nullptr);

@@ -8,6 +8,7 @@
 #include "style.hpp"
 #include "swig.hpp"
 #include "toll.hpp"
+#include "toss.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -16,7 +17,7 @@
 
 namespace drinks {
 static std::atomic<int> barKey{'N'}, holding{-1};
-static std::atomic<bool> holdsDrink{false}, demoOn{false};
+static std::atomic<bool> holdsDrink{false}, holdsEmpty{false}, demoOn{false};
 static std::atomic<DWORD> heldSince{0};
 static std::mutex lock;
 static std::shared_ptr<const View> shared = std::make_shared<View>();
@@ -135,16 +136,6 @@ static bool finished(const std::string& id, int value) {
     return cocktailOf(id) && unpackValue(value).sips == 0;
 }
 
-static void clearEmpty() {
-    if (substances::consuming()) return;
-    bool internal = false;
-    int gone = -1;
-    for (Object* slot : hotbar()) {
-        Object* item = itemIn(slot);
-        if (item && finished(weapons::idOf(item), valueOf(item))) il::call(slot, "ChangeQuantity", {&gone, &internal});
-    }
-}
-
 static bool take(const std::vector<Object*>& slots, int bottle, int amount, bool really) {
     bool internal = false;
     int gone = -1;
@@ -252,8 +243,12 @@ static void hold(const Frame& f) {
     int bottle = indexOf(id);
     bool ready = (bottle >= 0 || cocktail) && handsFree(f);
     holding = ready ? bottle : -1;
-    holdsDrink = ready && (cocktail || bottles()[bottle].drinkable());
-    if (bottle < 0 && !cocktail) return last = nullptr, void();
+    bool empty = (bottle >= 0 || cocktail) && finished(id, valueOf(item));
+    if (empty && !holdsEmpty) heldSince = GetTickCount();
+    holdsEmpty = ready && empty;
+    holdsDrink = ready && !empty && (cocktail || bottles()[bottle].drinkable());
+    if (empty) holding = -1;
+    if (bottle < 0 && !cocktail) return last = nullptr, holdsEmpty = false, void();
     Object* equippable = il::call(inventory, "get_Equippable");
     if (void* now = il::nativePtr(equippable); now != last) last = now, heldSince = GetTickCount();
     updateHeld(equippable, id, valueOf(item));
@@ -261,7 +256,15 @@ static void hold(const Frame& f) {
         substances::Dose next = doseOf(id, valueOf(item));
         toll::holding(&next);
     }
-    if (click && ready && GetTickCount() - heldSince > 250) drink(item, id);
+    if (click && ready && empty && !substances::consuming() && GetTickCount() - heldSince > 500) {
+        const Bottle* b = bottleOf(id);
+        bool can = b && std::string(b->model) == "beer_can", internal = false;
+        Object* slot = il::call(inventory, "get_equippedSlot");
+        int one = -1;
+        if (slot && toss::away(f, equippable, !can)) il::call(slot, "ChangeQuantity", {&one, &internal});
+        return;
+    }
+    if (click && ready && !empty && GetTickCount() - heldSince > 250) drink(item, id);
 }
 
 static void menu() {
@@ -286,13 +289,12 @@ static void tick(const Frame& f) {
     if (sinceItems < 0.5f) return;
     sinceItems = 0;
     registerDrinks();
-    clearEmpty();
     stockDrinks(weapons::contentOpen());
 }
 
 static void leave() {
     closeBar();
-    holding = -1, holdsDrink = false;
+    holding = -1, holdsDrink = holdsEmpty = false;
     forgetShops();
 }
 
@@ -304,11 +306,11 @@ static bool key(int vk) {
 
 static void prompt() {
     float age = (GetTickCount() - heldSince) / 1000.f;
-    if ((holding < 0 && !holdsDrink) || age > 5 || barOpen()) return;
+    if ((holding < 0 && !holdsDrink && !holdsEmpty) || age > 5 || barOpen()) return;
     ImGuiIO& io = ImGui::GetIO();
     ui::G = servers::uiScale(io.DisplaySize.y);
     float alpha = std::min({1.f, age * 5, (5 - age) * 2});
-    std::string text = holdsDrink ? "Click to sip, hold to keep drinking" : "";
+    std::string text = holdsEmpty ? "Empty. Click to throw it away" : holdsDrink ? "Click to sip, hold to keep drinking" : "";
     if (holding >= 0) text += (text.empty() ? "" : "     ") + std::string(1, (char)barKey.load()) + " to mix";
     ImVec2 size = ui::measure(text.c_str(), 14);
     ImVec2 at{(io.DisplaySize.x - size.x) / 2, io.DisplaySize.y - 128 * ui::G};

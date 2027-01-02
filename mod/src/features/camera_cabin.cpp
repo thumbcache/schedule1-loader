@@ -83,21 +83,62 @@ static Object* build(Object* root, const std::string& file, const std::vector<Ob
     return mesh ? models::attach(root, "leet cabin", mesh, materials, layer) : nullptr;
 }
 
-static bool furnish(Object* vehicle, Object* root, const Seat& seat) {
-    Object *paint = paintOf(vehicle), *body = il::get<Object*>(vehicle, "vehicleModel", nullptr), *model = transformOf(body);
-    if (!paint || !model) return false;
+static Object* room(Object* vehicle, Object* root, const Seat& seat, int& parts, std::vector<Object*>& looks) {
+    Object *paint = paintOf(vehicle), *body = il::get<Object*>(vehicle, "vehicleModel", nullptr);
     std::string file = "cabin/" + std::string(seat.id) + ".mesh";
-    std::vector<Object*> looks = {models::material(paint, "", 0.13f, 0.13f, 0.14f, 0, 0.35f), models::material(paint, "", 0.30f, 0.29f, 0.27f, 0, 0.15f), models::material(paint, "", 0.70f, 0.69f, 0.64f, 0, 0.5f)};
-    for (Object* look : looks)
-        if (!look) return false;
-    int parts = models::submeshes(file), layer = il::value(il::call(body, "get_layer"), 0);
-    if (parts < 3) return false;
-    Object* rim = build(root, "cabin/wheel.mesh", {looks.begin(), looks.begin() + std::clamp(models::submeshes("cabin/wheel.mesh"), 1, 3)}, layer);
+    if (!paint || !transformOf(body) || !models::mesh(file)) return nullptr;
+    looks = {models::material(paint, "", 0.13f, 0.13f, 0.14f, 0, 0.35f), models::material(paint, "", 0.30f, 0.29f, 0.27f, 0, 0.15f), models::material(paint, "", 0.70f, 0.69f, 0.64f, 0, 0.5f)};
+    parts = models::submeshes(file);
+    if (parts < 3 || std::find(looks.begin(), looks.end(), nullptr) != looks.end()) return nullptr;
     if (parts == 4) looks.push_back(paint);
-    Object* room = build(root, file, looks, layer);
-    car.wheel.set(rim), car.room.set(room);
-    if (room && parts == 4) hideBody(model);
-    return room != nullptr;
+    return build(root, file, looks, il::value(il::call(body, "get_layer"), 0));
+}
+
+bool known(Object* vehicle) {
+    if (!il::alive(vehicle) || !cars::styleOf(vehicle).empty()) return false;
+    std::string code = il::text(il::get<Object*>(vehicle, "vehicleCode", nullptr));
+    return std::any_of(std::begin(seats), std::end(seats), [&](auto& s) { return code == s.id; });
+}
+
+struct Seen { il::Held vehicle, room, wheel; };
+static auto& seen = *new std::vector<std::unique_ptr<Seen>>;
+void show(Object* vehicle) {
+    std::erase_if(seen, [](auto& s) {
+        if (il::alive(s->vehicle.object)) return false;
+        s->vehicle.set(nullptr), s->room.set(nullptr), s->wheel.set(nullptr);
+        return true;
+    });
+    if (!known(vehicle) || std::any_of(seen.begin(), seen.end(), [&](auto& s) { return s->vehicle.object == vehicle; })) return;
+    const Seat* seat = seatOf(il::text(il::get<Object*>(vehicle, "vehicleCode", nullptr)));
+    Object* root = transformOf(vehicle);
+    int parts = 0;
+    std::vector<Object*> looks;
+    auto& s = *seen.emplace_back(std::make_unique<Seen>());
+    s.vehicle.set(vehicle);
+    if (!root || !seat) return;
+    s.room.set(room(vehicle, root, *seat, parts, looks));
+    if (s.room.object) s.wheel.set(build(root, "cabin/wheel.mesh", {looks.begin(), looks.begin() + std::clamp(models::submeshes("cabin/wheel.mesh"), 1, 3)}, il::value(il::call(il::get<Object*>(vehicle, "vehicleModel", nullptr), "get_layer"), 0)));
+    if (Object* t = transformOf(s.wheel.object)) put(t, "set_localPosition", seat->eye + V{0, -0.29f, 0.47f}), put(t, "set_localRotation", use::euler({22, 0, 0}));
+    logf("camera: %s shows its inside, %s", seat->id, s.room.object ? "ok" : "missing");
+}
+static void veil(Object* vehicle, bool on) {
+    for (auto& s : seen)
+        if (s->vehicle.object == vehicle)
+            for (Object* o : {s->room.object, s->wheel.object})
+                if (il::alive(o)) il::call(o, "SetActive", {&on});
+}
+
+static bool furnish(Object* vehicle, Object* root, const Seat& seat) {
+    Object *body = il::get<Object*>(vehicle, "vehicleModel", nullptr), *model = transformOf(body);
+    int parts = 0;
+    std::vector<Object*> looks;
+    Object* made = model ? room(vehicle, root, seat, parts, looks) : nullptr;
+    if (!made) return false;
+    car.room.set(made);
+    car.wheel.set(build(root, "cabin/wheel.mesh", {looks.begin(), looks.begin() + std::clamp(models::submeshes("cabin/wheel.mesh"), 1, 3)}, il::value(il::call(body, "get_layer"), 0)));
+    veil(vehicle, false);
+    if (parts == 4) hideBody(model);
+    return true;
 }
 
 bool enter(Object* player, Object* vehicle) {
@@ -136,6 +177,7 @@ void leave() {
         r.set(nullptr);
     }
     destroy(car.room), destroy(car.wheel);
+    veil(car.vehicle.object, true);
     car.vehicle.set(nullptr), car.base.set(nullptr);
     car = {};
 }

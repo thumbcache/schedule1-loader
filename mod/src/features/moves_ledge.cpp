@@ -24,19 +24,20 @@ bool inClosedProperty(V start, V end) {
 
 struct Front { float high = 0, clear = 0, distance = 0; V normal; };
 static bool scanFront(V feet, V way, float radius, Front& f) {
-    static constexpr float step = 0.14f, reachable = 0.5f;
-    for (float h = 0.36f; h <= Vault::highest + step; h += step) {
+    static constexpr float step = 0.12f, reachable = 0.78f, open = 0.5f;
+    for (float h = 0.3f; h <= Vault::highest + open + step; h += step) {
         V from = feet + V{0, h, 0};
         Hit hit = ray(from, way, radius + reachable, SolidBody);
-        if (!hit.any) {
-            if (f.high > 0) return f.clear = h, true;
+        if (!hit.any || (f.high > 0 && hit.distance > f.distance + 0.55f)) {
+            if (f.high > 0 && f.clear == 0) f.clear = h;
+            if (f.clear > 0 && h - f.clear > open) return true;
             continue;
         }
-        if (std::abs(hit.normal.y) > 0.5f || use::dot(hit.normal, way) > -0.6f || forbidden(from, way, hit, radius + reachable)) return false;
+        if (std::abs(hit.normal.y) > 0.6f || use::dot(hit.normal, way) > -0.4f || forbidden(from, way, hit, radius + reachable)) return false;
         if (f.high == 0) f.distance = hit.distance, f.normal = hit.normal;
-        f.high = h, f.distance = std::min(f.distance, hit.distance);
+        f.high = h, f.clear = 0, f.distance = std::min(f.distance, hit.distance);
     }
-    return false;
+    return f.high > 0 && f.clear > 0;
 }
 
 bool roomAt(V feet, float tall, float radius) {
@@ -48,12 +49,12 @@ bool findLedge(V feet, V way, float tall, float radius, Ledge& found) {
     if (!scanFront(feet, way, radius, front)) return false;
     V inside = feet + way * (front.distance + 0.06f);
     Hit top = ray(inside + V{0, front.clear, 0}, {0, -1, 0}, front.clear - front.high + 0.1f, SolidLedge);
-    if (top.any && top.normal.y < 0.75f) return false;
+    if (top.any && top.normal.y < 0.6f) return false;
     found = {top.any ? top.point.y - feet.y : front.clear, std::max(0.f, front.distance - radius), 0, false};
     if (!Vault::fits(found)) return false;
     float raised = found.height + Vault::clearance;
     V beyond = feet + way * (front.distance + 0.55f) + V{0, raised + 0.1f, 0};
-    Hit ground = ray(beyond, {0, -1, 0}, raised + 2.6f, SolidLedge);
+    Hit ground = ray(beyond, {0, -1, 0}, raised + 4.5f, SolidLedge);
     if (!ground.any) return false;
     found.over = beyond.y - ground.point.y > 0.5f, found.past = found.over ? 0.3f : 0;
     V up = feet + V{0, raised, 0}, end = up + way * (found.reach + (found.over ? found.past + 0.45f : 0.42f));

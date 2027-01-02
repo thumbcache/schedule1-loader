@@ -106,8 +106,20 @@ static bool taken(int street) {
     return std::any_of(groups.begin(), groups.end(), [&](auto& g) { return !g->done && g->street == street; });
 }
 
+static bool join(Incident& i) {
+    for (auto& g : groups) {
+        if (i.kind != Kind::Takeover || g->done || g->street != i.street || g->incident || g->gang != i.gang || g->fight.stage == Stage::Fighting || standingIn(*g) < 2) continue;
+        g->incident = i.id, i.busy = true;
+        g->fight = {}, g->fight.scene = Scene::Robbers;
+        for (auto& m : g->people) npcs::silence(m.id);
+        return true;
+    }
+    return false;
+}
+
 static void startIncidents(Board& b, const World& w) {
     for (auto& i : b.incidents) {
+        if (!i.busy && join(i)) continue;
         if (i.busy || taken(i.street) || distanceToStreet(i.street) > seeFrom) continue;
         float away = 0;
         Vec3 at = bestSpot(i.street, away);
@@ -222,6 +234,11 @@ static void approach(Group& g, const Eye& e) {
         if (!m.out && !m.gone) npcs::walk(m.id, who->at);
 }
 
+static bool grabbing(Board& b, const Group& g) {
+    Incident* i = incidentOf(b, g.incident);
+    return i && i->kind == Kind::Takeover;
+}
+
 static void street(Group& g, Board& b, const World& w, float dt) {
     Eye e = look(g, w);
     bool started = g.fight.stage == Stage::Fighting;
@@ -232,7 +249,7 @@ static void street(Group& g, Board& b, const World& w, float dt) {
     if (peaceful(b, g.gang) && !g.incident && !started && !e.hurt) return;
     approach(g, e);
     switch (step(g.fight, e, b.gangs[g.gang].heat, dt)) {
-        case Act::Warn: sayOne(g, g.fight.scene == Scene::Robbers ? crewList[g.gang].thief : g.fight.scene == Scene::Challenge ? crewList[g.gang].raid : crewList[g.gang].warn); break;
+        case Act::Warn: sayOne(g, g.fight.scene == Scene::Robbers ? (grabbing(b, g) ? crewList[g.gang].angry : crewList[g.gang].thief) : g.fight.scene == Scene::Challenge ? crewList[g.gang].raid : crewList[g.gang].warn); break;
         case Act::Angry: sayOne(g, "Go on. Nothing for you here."); break;
         case Act::Attack: begin(g, b); break;
         case Act::Won: return finish(g, b, Result::Won);

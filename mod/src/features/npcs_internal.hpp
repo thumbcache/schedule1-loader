@@ -23,7 +23,7 @@ struct Street {
     int door = -1, bench = -1, tries = 0;
     bool enter = false, sit = false;
     float until = 0;
-    Id partner = 0;
+    Id partner = 0, mate = 0;
     std::string act;
 };
 
@@ -31,7 +31,7 @@ struct Person {
     Id id = 0;
     Spec spec;
     il::Held npc, appearance, outfit, target;
-    bool ready = false, street = false, over = false, dropped = false, sent = false, running = false, arrived = false;
+    bool ready = false, street = false, over = false, dropped = false, sent = false, chosen = false, running = false, arrived = false;
     Order order = Order::Wait;
     Vec3 goal;
     float born = 0, next = 0, moved = 0, fallen = 0;

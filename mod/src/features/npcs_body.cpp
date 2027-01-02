@@ -117,7 +117,7 @@ void dropBodies(bool alive) {
 }
 
 static constexpr const char* peopleKey = "leet.people";
-static constexpr const char* peopleVersion = "4";
+static constexpr const char* peopleVersion = "5";
 static uint64_t lobbyId() {
     Object* l = il::singleton(il::cls("ScheduleOne.Networking", "Lobby"));
     return l ? il::value(il::call(l, "get_LobbyID"), uint64_t(0)) : 0;

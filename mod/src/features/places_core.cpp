@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <istream>
 #include <sstream>
+#include <utility>
 
 namespace places {
 static Spot plus(Spot a, Spot b, float s = 1) { return {a.x + b.x * s, a.y + b.y * s, a.z + b.z * s}; }
@@ -46,7 +47,7 @@ static bool lamp(std::istream& s, Place& p) {
     Lamp v;
     if (!read(s, v.at) || !read(s, v.way) || !(s >> v.range >> v.angle >> v.strength >> v.r >> v.g >> v.b)) return false;
     p.lamps.push_back(v);
-    return p.lamps.size() <= 8;
+    return p.lamps.size() <= lampsMost;
 }
 
 static bool target(std::istream& s, Place& p) {
@@ -122,6 +123,55 @@ Spot wayToLocal(const Place& p, Spot d) {
 
 Spot toLocal(const Place& p, Spot w) { return wayToLocal(p, plus(w, p.at, -1)); }
 
+float groundLimit(const Place& p, const Spot& world, float edge) {
+    Spot at = toLocal(p, {world.x, p.at.y, world.z});
+    float limit = 1e9f;
+    for (auto& s : p.solids) {
+        if (s.size.y > 0.5f || s.size.x * s.size.z < 2 || std::fabs(s.turn.x) > 0.01f || std::fabs(s.turn.z) > 0.01f || std::fabs(s.at.y + s.size.y / 2) > 0.12f) continue;
+        float turn = 2 * std::atan2(s.turn.y, s.turn.w), c = std::cos(turn), n = std::sin(turn), x = at.x - s.at.x, z = at.z - s.at.z;
+        if (std::fabs(x * c - z * n) < s.size.x / 2 + edge && std::fabs(x * n + z * c) < s.size.z / 2 + edge) limit = std::min(limit, p.at.y + s.at.y + s.size.y / 2 - 0.1f);
+    }
+    return limit;
+}
+
+float groundCut(const Place& p, const Spot& world) {
+    float rim = groundLimit(p, world, 0.36f), inner = groundLimit(p, world, -0.3f);
+    return inner < 1e8f && world.y > inner - 0.5f ? inner - 2.5f : std::min(world.y, rim);
+}
+
+std::vector<Solid> carve(const Solid& wall, const std::vector<Gap>& gaps) {
+    std::vector<Solid> parts{wall};
+    if (std::fabs(wall.turn.x) > 0.01f || std::fabs(wall.turn.z) > 0.01f || std::min(wall.size.x, wall.size.z) > 0.35f || wall.size.y < 0.5f) return parts;
+    float turn = 2 * std::atan2(wall.turn.y, wall.turn.w), c = std::cos(turn), s = std::sin(turn);
+    bool along = wall.size.x >= wall.size.z;
+    for (auto& g : gaps) {
+        float facing = std::fabs(along ? std::sin(g.yaw) * s + std::cos(g.yaw) * c : std::sin(g.yaw) * c - std::cos(g.yaw) * s);
+        float dx = g.at.x - wall.at.x, dz = g.at.z - wall.at.z, x = dx * c - dz * s, z = dx * s + dz * c, far_ = along ? z : x, mid = along ? x : z;
+        if (facing < 0.9f || std::fabs(far_) > 0.45f) continue;
+        std::vector<Solid> next;
+        for (auto& p : parts) {
+            float px = p.at.x - wall.at.x, pz = p.at.z - wall.at.z, own = along ? px * c - pz * s : px * s + pz * c, long_ = along ? p.size.x : p.size.z;
+            float l = own - long_ / 2, r = own + long_ / 2, b = p.at.y - p.size.y / 2, t = p.at.y + p.size.y / 2;
+            float gl = std::max(l, mid - g.wide / 2), gr = std::min(r, mid + g.wide / 2), gb = std::max(b, g.at.y - g.high / 2), gt = std::min(t, g.at.y + g.high / 2);
+            if (gr - gl < 0.02f || gt - gb < 0.02f) {
+                next.push_back(p);
+                continue;
+            }
+            auto put = [&](float from, float to, float low, float high) {
+                if (to - from < 0.02f || high - low < 0.02f) return;
+                Solid q = p;
+                float at = (from + to) / 2 - own, lx = along ? at : 0, lz = along ? 0 : at;
+                q.at = {p.at.x + lx * c + lz * s, (low + high) / 2, p.at.z - lx * s + lz * c};
+                (along ? q.size.x : q.size.z) = to - from, q.size.y = high - low;
+                next.push_back(q);
+            };
+            put(l, gl, b, t), put(gr, r, b, t), put(gl, gr, b, gb), put(gl, gr, gt, t);
+        }
+        parts = std::move(next);
+    }
+    return parts;
+}
+
 Turn turnOf(const Place& p) {
     float half = p.yaw * 0.00872665f;
     return {0, std::sin(half), 0, std::cos(half)};
@@ -132,6 +182,30 @@ bool within(const std::vector<Spot>& o, float u, float v) {
     for (size_t i = 0, j = o.size() - 1; i < o.size(); j = i++)
         if ((o[i].z > v) != (o[j].z > v) && u < (o[j].x - o[i].x) * (v - o[i].z) / (o[j].z - o[i].z) + o[i].x) in = !in;
     return in;
+}
+
+void glowing(const std::vector<Lamp>& lamps, Spot feet, float dt, std::vector<float>& levels) {
+    bool fresh = levels.size() != lamps.size();
+    if (fresh) levels.assign(lamps.size(), 0);
+    std::vector<std::pair<float, size_t>> order;
+    for (size_t i = 0; i < lamps.size(); i++) {
+        float up = lamps[i].at.y - feet.y, far_ = std::hypot(lamps[i].at.x - feet.x, lamps[i].at.z - feet.z);
+        order.push_back({far_ + (up < 0 || up > 3.2f ? 9.f : 0.f) - (levels[i] > 0 ? 0.6f : 0.f), i});
+    }
+    std::sort(order.begin(), order.end());
+    size_t on = 0;
+    for (size_t k = lampsLit; k < order.size(); k++) {
+        float& level = levels[order[k].second];
+        level = std::max(0.f, level - dt * 3);
+        on += level > 0;
+    }
+    for (size_t k = 0; k < order.size() && k < lampsLit; k++) on += levels[order[k].second] > 0;
+    for (size_t k = 0; k < order.size() && k < lampsLit; k++) {
+        float& level = levels[order[k].second];
+        if (level <= 0 && on >= lampsLit) continue;
+        on += level <= 0;
+        level = fresh ? 1.f : std::min(1.f, level + dt * 3);
+    }
 }
 
 bool inStall(const Place& p, Spot l) {

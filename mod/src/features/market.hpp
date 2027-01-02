@@ -47,6 +47,7 @@ bool dropCar(const std::string& code);
 void carsTick(Board& board, bool host, bool open, int day, float dt);
 Board forFriends(const Board& board);
 bool isHotCar(const Board& board, Object* car, bool host);
+void stealCar(Board& board, Object* car, int day);
 bool hotCar(Object* car);
 void carsLeave();
 

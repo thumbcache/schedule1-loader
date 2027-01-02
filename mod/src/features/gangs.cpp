@@ -132,6 +132,7 @@ static void obey() {
         int gang = -1, price = 0;
         s >> verb >> gang >> price;
         if (verb == "peace") makePeace(gang, price);
+        if (verb == "take") logf("gangs: takeover of street %d %s", gang, storable && !saving() && takeOver(board, world, gang) ? "begins" : "refused");
     }
 }
 

@@ -1,3 +1,4 @@
+#include "work_lines.hpp"
 #include "hud_line.hpp"
 #include "hook.hpp"
 #include "robbery.hpp"
@@ -26,7 +27,7 @@ static void bar(ImDrawList* d, ImVec2 p, float w, float h, float part, unsigned 
 }
 
 static void showPrompt(const Prompt& p) {
-    if (p.text.empty()) return;
+    if (p.text.empty() || nativePrompt) return;
     if (p.verb.empty()) return prompt("robbery prompt", "", "", p.text, p.held, 80, 0xBCBCBC);
     prompt("robbery prompt", p.verb == "lock" ? "" : "Hold", "E", p.text, p.held);
 }
@@ -136,6 +137,9 @@ static void drawDial(ImDrawList* d, const locks::Play& p, float w, float shown) 
     for (int i = 0; i < p.steps(); i++) d->AddCircleFilled(inside(w / 2 - (p.steps() - 1) * 13 + i * 26, 368), 7 * G, tone(i < p.set ? 0x3BB727 : 0x4D4D4D, shown), 24);
 }
 
+static std::atomic<float> dialled{0};
+float dialNow() { return dialled; }
+
 void pickGame(const Job& job, float shown) {
     static locks::Play play;
     static int id = 0;
@@ -148,10 +152,11 @@ void pickGame(const Job& job, float shown) {
     int before = play.set, wrong = play.misses;
     bool press = struck(), hold = hook::focused() && ((GetAsyncKeyState(VK_SPACE) & 0x8000) || (ImGui::IsWindowHovered() && ImGui::IsMouseDown(0)));
     if (shown > 0.9f && !play.over()) dial ? play.dial(dt, steer(), press) : play.pins(dt, hold);
+    if (dial) dialled = play.at;
     dial ? drawDial(d, play, w, shown) : drawPins(d, play, w, shown);
     if (play.set != before) gameSound(1);
     if (play.misses != wrong) gameSound(2);
-    std::string help = play.open() ? "It is open" : play.broken() ? dial ? "You lost count" : "The pick snapped" : dial ? "Turn with A and D. Press Space where the bar is full" : "Hold Space to lift the pin, let go in the green";
+    std::string help = play.open() ? "It is open" : play.broken() ? dial ? "You lost count" : "The pick snapped" : dial ? worklines::dial(play.heat()) : worklines::pins(hold, play.strong);
     middle(d, inside(w / 2, 396), help, 14, play.broken() ? 0xFF6161 : play.open() ? 0x54E717 : 0xDDDDDD);
     middle(d, inside(w / 2, 418), std::to_string(play.misses) + " of " + std::to_string(locks::mistakes) + " mistakes", 13, play.misses ? 0xFF6161 : 0xBCBCBC);
     ImGui::SetCursorScreenPos(inside(w - 114, h - 42));
@@ -191,7 +196,7 @@ static void money(const View& v) {
         ImGui::Dummy({1, 0});
         ImGui::PopID();
     }
-    hintText("The cash lands on the ground in front of you.");
+    hintText("The cash goes straight into your wallet.");
 }
 
 static void hotkey() {

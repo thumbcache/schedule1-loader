@@ -46,6 +46,7 @@ struct Data {
     uint32_t print = 0;
 };
 const Data& data();
+void letThrough(const std::vector<std::pair<int, int>>& panes);
 bool parse(const std::vector<char>& file, Data& out);
 
 float dot(Vec3 a, Vec3 b);
@@ -79,6 +80,7 @@ struct Pose {
 struct Hole { cut::P at; uint8_t x = 0, y = 0; bool shot = false; };
 static constexpr size_t mostHoles = 8;
 struct Site {
+    uint8_t behind = 0;
     const Pane* pane = nullptr;
     Flat flat;
     int owner = 0;
@@ -122,7 +124,7 @@ struct Body {
     std::vector<Site> sites;
     std::vector<il::Held> overlays;
     DWORD built = 0;
-    bool failed = false, hidden = false, stale = false;
+    bool failed = false, hidden = false, stale = false, room = false;
     ~Body();
 };
 
@@ -134,6 +136,7 @@ Pose poseOf(Object* transform);
 void destroy(Object* o);
 
 Body* scenery(int group);
+bool unbuilt(int group);
 Body* thing(Object* thing, int id);
 bool present(Body& b, int part);
 Pose frameOf(Body& b, int owner);
@@ -158,7 +161,8 @@ void worldOpened(const std::string& key, unsigned long long worldTime);
 void beforeSave(const std::string& key, unsigned long long stamp, unsigned long long worldTime);
 void afterSave(const std::string& key, unsigned long long worldTime);
 
-enum Look { Clear, Tinted, Hollow, Scratch, Edge, Frost, Dust, LookCount };
+enum Look { Clear, Tinted, Hollow, Scratch, Edge, Frost, Dust, Slat, Metal, Linen, Wine = Linen + 5, Moss = Wine + 5, Shade = Moss + 5, LookCount };
+uint8_t behindOf(const Flat& flat, int group);
 struct Sheet {
     std::vector<Vec3> points, normals;
     std::vector<Vec2> uv;

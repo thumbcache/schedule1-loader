@@ -1,3 +1,4 @@
+#include "camera_cabin.hpp"
 #include "boards_world.hpp"
 #include <cstring>
 
@@ -84,10 +85,14 @@ static std::string pathOf(const Ref& ref) {
     return out;
 }
 
+static bool inRoom(int group) { return data().names[data().groups[group].refs[0].path[0].name].rfind("leet place ", 0) == 0; }
+bool unbuilt(int group) { return inRoom(group) && !scenery(group); }
+
 Body* scenery(int group) {
     for (auto& b : all)
         if (b->group == group) return b->failed ? nullptr : b.get();
     const Group& g = data().groups[group];
+    if (inRoom(group) && !rootNamed(data().names[g.refs[0].path[0].name])) return nullptr;
     auto made = std::make_unique<Body>();
     Body& b = *made;
     b.group = group;
@@ -104,9 +109,11 @@ Body* scenery(int group) {
         s.pane = &pane;
         s.owner = place[pane.owner];
         s.flat = flatten(pane, {1, 1, 1});
+        if (!(pane.flags & Open) && std::fabs(pane.normal.y) < 0.7f) s.behind = behindOf(s.flat, group);
         describe(s, pathOf(g.refs[pane.owner]));
         b.failed |= s.owner < 0;
     }
+    if (b.failed && inRoom(group)) return all.pop_back(), nullptr;
     static int told = 0;
     if (b.failed && told++ < 20) logf("glass: window group %d (%s) was not found in the scene", group, data().names[g.refs[0].path.back().name].c_str());
     return b.failed ? nullptr : &b;
@@ -130,6 +137,13 @@ static bool shownAt(Object* renderer, bool ours) {
     return ours || !il::value(il::call(renderer, "get_forceRenderingOff"), false);
 }
 
+static const Pane* clearOne(const Pane& pane) {
+    static auto& all = *new std::map<const Pane*, Pane>;
+    auto [it, made] = all.try_emplace(&pane, pane);
+    if (made) it->second.flags |= Open;
+    return &it->second;
+}
+
 static void cast(Body& b, Object* t, bool road, Vec3 ahead) {
     Object* renderer = component(t, "MeshRenderer");
     Object* filter = renderer ? component(t, "MeshFilter") : nullptr;
@@ -143,7 +157,7 @@ static void cast(Body& b, Object* t, bool road, Vec3 ahead) {
     for (auto& pane : mould->panes) {
         if (!slots.count(pane.owner)) continue;
         Site s;
-        s.pane = &pane;
+        s.pane = b.room && pane.flags & Breakable ? clearOne(pane) : &pane;
         s.owner = slots[pane.owner];
         s.flat = flatten(pane, scale);
         if (road) s.make = dot(turned(pose.turn, s.flat.n), ahead) > 0.35f ? cut::Make::Laminated : cut::Make::Tempered;
@@ -185,16 +199,20 @@ Body* thing(Object* o, int id) {
     b.thing.set(o);
     b.id = id;
     b.built = GetTickCount();
+    b.room = il::isA(o, il::cls("ScheduleOne.Vehicles", "LandVehicle")) && camera::cabin::known(o);
     if (Object* root = transformOf(o)) search(b, root, 0, il::isA(o, il::cls("ScheduleOne.Vehicles", "LandVehicle")), turned(poseOf(root).turn, {0, 0, 1}));
     b.failed = b.sites.empty();
     all.push_back(std::move(made));
     return &b;
 }
 
+static bool drawn(const Part& p) { return il::alive(p.renderer.object) && il::value(il::call(p.renderer.object, "get_enabled"), false); }
+
 bool present(Body& b, int part) {
     if (part < 0 || part >= (int)b.parts.size()) return false;
     Object* renderer = b.parts[part].renderer.object;
     Object* owner = il::alive(renderer) ? il::call(renderer, "get_gameObject") : nullptr;
+    if (b.group >= 0 && !drawn(b.parts[part])) return false;
     return owner && il::value(il::call(owner, "get_activeInHierarchy"), false);
 }
 
@@ -205,7 +223,7 @@ Pose frameOf(Body& b, int owner) {
 
 static Object* arrayOf(Class* element, size_t count, const void* from, size_t bytes) {
     Object* a = il::newArray(element, count);
-    if (a) memcpy((char*)a + 0x20, from, bytes);
+    if (a) memcpy((char*)a + 0x20, from, bytes), il::stored(a, bytes);
     return a;
 }
 
@@ -296,6 +314,11 @@ struct Paint { float r, g, b, a, smooth; };
 static const Paint paints[LookCount] = {
     {0.7f, 0.84f, 0.8f, 0.14f, 0.97f}, {0.12f, 0.15f, 0.155f, 0.78f, 0.95f}, {0.012f, 0.012f, 0.014f, 1, 0.02f}, {0.9f, 0.96f, 0.96f, 0.68f, 0.85f},
     {0.46f, 0.74f, 0.66f, 0.62f, 0.93f}, {0.93f, 0.96f, 0.96f, 0.85f, 0.25f}, {0.88f, 0.9f, 0.9f, 0.2f, 0},
+    {0.74f, 0.7f, 0.6f, 1, 0.3f}, {0.52f, 0.54f, 0.56f, 1, 0.45f}, 
+    {0.64f, 0.57f, 0.45f, 1, 0.04f}, {0.56f, 0.49f, 0.38f, 1, 0.04f}, {0.46f, 0.4f, 0.31f, 1, 0.04f}, {0.34f, 0.29f, 0.22f, 1, 0.04f}, {0.21f, 0.18f, 0.135f, 1, 0.04f},
+    {0.38f, 0.145f, 0.135f, 1, 0.04f}, {0.325f, 0.12f, 0.112f, 1, 0.04f}, {0.26f, 0.095f, 0.09f, 1, 0.04f}, {0.185f, 0.066f, 0.063f, 1, 0.04f}, {0.11f, 0.04f, 0.038f, 1, 0.04f},
+    {0.28f, 0.33f, 0.255f, 1, 0.04f}, {0.24f, 0.285f, 0.22f, 1, 0.04f}, {0.195f, 0.23f, 0.178f, 1, 0.04f}, {0.14f, 0.165f, 0.128f, 1, 0.04f}, {0.083f, 0.098f, 0.076f, 1, 0.04f},
+    {0.07f, 0.065f, 0.06f, 1, 0.02f},
 };
 
 Object* ownCopy(int which) {
@@ -305,6 +328,7 @@ Object* ownCopy(int which) {
     colour(m, p.r, p.g, p.b, p.a);
     number(m, "_Metallic", 0);
     number(m, "_Smoothness", p.smooth);
+    if (which >= Slat) return m;
     if (which == Hollow)
         for (const char* w : {"_SPECULARHIGHLIGHTS_OFF", "_ENVIRONMENTREFLECTIONS_OFF"}) word(m, w);
     else seeThrough(m, 1, 10);
@@ -387,9 +411,10 @@ static void clearOverlays(Body& b) {
 static void dress(Body& b, int owner) {
     Part& part = b.parts[owner];
     Object* parent = part.transform.object;
-    if (!il::alive(parent)) return;
+    if (!il::alive(parent) || !drawn(part)) return;
     bool fixed = b.group >= 0 && !part.moves;
     Pose pose = fixed ? poseOf(parent) : Pose{};
+    if (b.room && std::any_of(b.sites.begin(), b.sites.end(), [](auto& s) { return s.state == Broken; })) camera::cabin::show(b.thing.object);
     Sheet sheet;
     for (size_t i = 0; i < b.sites.size(); i++) {
         Site& s = b.sites[i];
@@ -417,7 +442,7 @@ void redraw(Body& b) {
     if (!look(Clear)) return;
     clearOverlays(b);
     hide(b, broken);
-    for (int i = 0; i < (int)b.parts.size(); i++) dress(b, i), dressBoards(b, i);
+    for (int i = 0; i < (int)b.parts.size(); i++) if (drawn(b.parts[i])) dress(b, i), dressBoards(b, i);
 }
 
 void mend(Body& b) {

@@ -1,3 +1,4 @@
+#include "invites.hpp"
 #include "servers.hpp"
 #include "il2cpp.hpp"
 #include "party.hpp"
@@ -515,12 +516,7 @@ static void widenTransport(int limit) {
     told = limit;
 }
 
-void invite() {
-    std::lock_guard g(lock);
-    queue.push_back([] {
-        if (uint64_t lobby = lobbyId()) il::callStatic(steamFriends(), "ActivateGameOverlayInviteDialog", {&lobby});
-    });
-}
+void invite() { invites::open(); }
 
 static std::vector<Object*> players() {
     Object* items = nullptr;

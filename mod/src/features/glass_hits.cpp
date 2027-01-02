@@ -1,3 +1,5 @@
+#include "marks.hpp"
+#include "breakage.hpp"
 #include "boards_world.hpp"
 #include "module.hpp"
 #include "style.hpp"
@@ -97,11 +99,14 @@ static void closeAgain() {
     world.opened.clear();
 }
 
-static void openFor(Vec3 at, Vec3 n) {
+static void openFor(Vec3 at, Vec3 n, Object* glass) {
     bool off = false;
     for (float step : {0.f, 0.12f, -0.12f})
         for (Object* c : around(at + n * step, {0.03f, 0.03f, 0.03f}, {}, solid)) {
-            if (!il::alive(c) || thickness(c, n) > 0.45f || world.opened.size() > 24) continue;
+            if (!il::alive(c) || world.opened.size() > 24) continue;
+            Object* own = transformOf(c);
+            bool pane = own && glass && il::nativePtr(own) == il::nativePtr(glass);
+            if (!pane && thickness(c, n) > 0.45f) continue;
             if (il::alive(il::call(c, "get_attachedRigidbody"))) continue;
             il::call(c, "set_enabled", {&off});
             world.opened.emplace_back().set(c);
@@ -294,7 +299,7 @@ static void shoot(Vec3 start, Vec3 way, float range) {
             strike(*f.body, f.site, f.at, strength, way, 2.6f + 1.9f * std::min(strength, 1.3f), mine, true);
         }
         if (!open || covered) return;
-        openFor(at, turned(frameOf(*f.body, s.owner).turn, s.flat.n));
+        openFor(at, turned(frameOf(*f.body, s.owner).turn, s.flat.n), f.body->parts[s.owner].transform.object);
         clear = at + way * 0.05f;
     }
 }
@@ -361,11 +366,13 @@ static void onTrail(Object* self, Vec3* start, Vec3* way, float speed, float ran
     places::shot(*start, *way, range);
     lamps::shot(*start, *way, range);
     locks::shot(*start, *way, range);
+    marks::shot({start->x, start->y, start->z}, {way->x, way->y, way->z}, range);
     originalTrail(self, start, way, speed, range, mask, m);
 }
 
 static void onMelee(Object* self, float power, Method* m) {
     lamps::blow(world.eye, world.look, il::get<float>(self, "Range", 1.25f));
+    breakage::swung({world.eye.x, world.eye.y, world.eye.z}, {world.look.x, world.look.y, world.look.z}, il::get<float>(self, "Range", 1.25f) + 0.4f, 0.7f + std::clamp(power, 0.f, 1.f));
     if (running()) {
         float low = il::get<float>(self, "MinDamage", 10.f), high = il::get<float>(self, "MaxDamage", 30.f);
         bool blunt = il::get<int>(self, "ImpactType", 1) == 1;
@@ -376,6 +383,7 @@ static void onMelee(Object* self, float power, Method* m) {
 
 static void onPunch(Object* self, float power, Method* m) {
     if (running()) swing(1.25f, fistStrength(power), false, true);
+    breakage::swung({world.eye.x, world.eye.y, world.eye.z}, {world.look.x, world.look.y, world.look.z}, 1.5f, 0.6f);
     originalPunch(self, power, m);
 }
 
@@ -384,6 +392,7 @@ static void onBlast(Object* self, Vec3* origin, float* blast, Method* m) {
     float radius = std::clamp(blast[0], 0.f, 30.f);
     originalBlast(self, origin, blast, m);
     lamps::blast(from, radius);
+    breakage::blast({from.x, from.y, from.z}, radius);
     if (!running() || !world.host) return;
     auto& groups = data().groups;
     for (int i = 0; i < (int)groups.size() && world.late.size() < 60; i++) {

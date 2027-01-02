@@ -9,7 +9,7 @@
 namespace panes {
 BoardOptions boardOptions;
 static nights::Vault vault{L"leet-glass-worlds.ini", "glass"};
-static std::vector<boards::Kept> waiting;
+static std::vector<boards::Kept> waiting, early;
 
 struct Hung { il::Held object, renderer; Vec3 at; float size = 1; bool on = true; };
 struct Loose { il::Held object; Vec3 from, way; boards::Fall fall; float age = 0; bool wood = false; };
@@ -320,10 +320,17 @@ static const std::vector<boards::Spot>& spots() {
     return all;
 }
 
+static int groupOf(int index, const std::vector<int>& base) { return int(std::upper_bound(base.begin(), base.end(), index) - base.begin()) - 1; }
+
+static bool tooEarly(const boards::Kept& k, const std::vector<int>& base) {
+    int index = boards::locate(k, spots()), group = index < 0 ? -1 : groupOf(index, base);
+    return group >= 0 && group < (int)data().groups.size() && unbuilt(group);
+}
+
 static bool restore(const boards::Kept& k, const std::vector<int>& base) {
     int index = boards::locate(k, spots());
     if (index < 0) return false;
-    int group = int(std::upper_bound(base.begin(), base.end(), index) - base.begin()) - 1;
+    int group = groupOf(index, base);
     Body* b = group >= 0 && group < (int)data().groups.size() ? scenery(group) : nullptr;
     int site = b ? index - base[group] : 0;
     if (!b || site >= (int)b->sites.size()) return false;
@@ -339,19 +346,23 @@ static bool restore(const boards::Kept& k, const std::vector<int>& base) {
 }
 
 void restoreBoards(const std::vector<int>& base) {
+    static DWORD asked;
+    if (waiting.empty() && !early.empty() && GetTickCount() - asked > 1000) asked = GetTickCount(), waiting.swap(early);
     if (waiting.empty()) return;
     static int kept, lost;
     for (int i = 0; i < 4 && !waiting.empty(); i++) {
-        (restore(waiting.back(), base) ? kept : lost)++;
+        if (tooEarly(waiting.back(), base)) early.push_back(waiting.back());
+        else (restore(waiting.back(), base) ? kept : lost)++;
         waiting.pop_back();
     }
-    if (!waiting.empty()) return;
+    if (!waiting.empty() || !(kept + lost)) return;
     logf("glass: %d windows as they were left, %d no longer there", kept, lost);
     kept = lost = 0;
 }
 
 static std::string noted() {
     std::vector<boards::Kept> all = waiting;
+    all.insert(all.end(), early.begin(), early.end());
     int sum = 0;
     std::vector<int> base;
     for (auto& g : data().groups) base.push_back(sum), sum += (int)g.panes.size();
@@ -366,10 +377,10 @@ static std::string noted() {
     return boards::pack(all);
 }
 
-void closeBoardBook() { vault.close(), waiting.clear(); }
+void closeBoardBook() { vault.close(), waiting.clear(), early.clear(); }
 
 void worldOpened(const std::string& key, unsigned long long worldTime) {
-    waiting.clear();
+    waiting.clear(), early.clear();
     vault.open(key, worldTime, [](const std::string& text) { return boards::unpack(text, waiting); });
 }
 void beforeSave(const std::string& key, unsigned long long stamp, unsigned long long worldTime) { vault.before(key, stamp, worldTime, noted()); }

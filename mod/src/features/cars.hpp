@@ -51,6 +51,7 @@ float raisedOf(const Skin& skin);
 float steerOf(const Skin& skin);
 std::string styleOf(Object* vehicle);
 const Skin* skinOf(Object* vehicle);
+Object* bodyOf(const Skin& skin);
 
 struct Surface { Object* renderer; int index; std::string material; bool wheel; };
 std::vector<Surface> surfaces(Object* vehicle, const Skin* skin);

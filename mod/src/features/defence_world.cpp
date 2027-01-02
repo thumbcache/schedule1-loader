@@ -1,7 +1,6 @@
 #include "defence_gear.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
-#include "npcs.hpp"
 #include "weapons.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,12 +8,9 @@
 
 namespace defence {
 struct Entrance { std::string code; il::Held door; Door place; };
-struct Guard { npcs::Id id = 0; std::string code; int post = 0; bool fighting = false; Object* target = nullptr; };
 
 static std::vector<Entrance> entrances;
 static std::map<std::string, std::vector<Door>> doors;
-static std::vector<Guard> guards;
-static std::vector<std::string> fallen;
 static std::string barred;
 static bool looked;
 
@@ -50,7 +46,7 @@ static std::vector<Object*> owned() {
 }
 static std::string codeOf(Object* property) { return il::text(il::call(property, "get_PropertyCode")); }
 static std::string nameOf(Object* property) { return il::text(il::call(property, "get_PropertyName")); }
-static Object* propertyOf(const std::string& code) {
+Object* propertyOf(const std::string& code) {
     for (Object* p : owned())
         if (codeOf(p) == code) return p;
     return nullptr;
@@ -73,8 +69,26 @@ static Vec3 firstOf(Object* door, const char* field) {
     return spot(door);
 }
 
+static bool sensors(Object* door, Vec3& way) {
+    Vec3 side[2];
+    bool found[2] = {};
+    for (Object* s : il::under(il::call(door, "get_gameObject"), il::cls("ScheduleOne.Doors", "DoorSensor"))) {
+        int which = il::alive(s) ? il::get<int>(s, "DetectorSide", -1) : -1;
+        if (which == 0 || which == 1) side[which] = spot(s), found[which] = true;
+    }
+    way = side[1] - side[0];
+    return found[0] && found[1];
+}
+
+bool atRest(Object* door, const Door& place) {
+    Vec3 way = firstOf(door, "ExteriorIntObjs") - firstOf(door, "InteriorIntObjs");
+    float length = std::hypot(way.x, way.z);
+    return length < 0.03f || (way.x * place.out.x + way.z * place.out.z) / length > 0.9995f;
+}
+
 static Door doorPlace(Object* door, Object* property) {
-    Vec3 inner = firstOf(door, "InteriorIntObjs"), outer = firstOf(door, "ExteriorIntObjs"), way = outer - inner;
+    Vec3 way;
+    if (!sensors(door, way)) way = firstOf(door, "ExteriorIntObjs") - firstOf(door, "InteriorIntObjs");
     float length = std::hypot(way.x, way.z);
     if (length < 0.03f) {
         Object* box = il::get<Object*>(property, "BoundingBox", nullptr);
@@ -119,7 +133,7 @@ std::vector<Object*> shelvesIn(const std::string& code) {
     return out;
 }
 
-static Vec3 middleOf(const std::string& code) {
+Vec3 middleOf(const std::string& code) {
     auto& all = doorsOf(code);
     Object* p = all.empty() ? propertyOf(code) : nullptr;
     return all.empty() ? spot(p) : all[0].at;
@@ -201,7 +215,7 @@ std::vector<Home> homes(Vec3 me, bool count) {
     return out;
 }
 
-static bool walkable(Vec3 wanted, Vec3& found) {
+bool walkable(Vec3 wanted, Vec3& found) {
     struct Hit { Vec3 at, normal; float distance; int mask, hit; } hit{};
     float reach = 6;
     int all = -1;
@@ -296,123 +310,11 @@ void breakOpen(const std::string& code, int door) {
     if (Object* o = doorObject(code, door)) il::write(o, "OpenableByNPCs", true), il::call(o, "SetIsOpen_Server", {&open, &side, &byPlayer});
 }
 
-static Vec3 postOf(const Guard& g) {
-    auto& all = doorsOf(g.code);
-    if (all.empty()) return {};
-    const Door& door = all[(size_t)(g.post / 2) % all.size()];
-    Vec3 side{door.out.z, 0, -door.out.x}, wanted = door.at + door.out * 1.4f + side * (g.post % 2 ? 1.5f : -1.5f), found;
-    return walkable(wanted, found) && flat(found, wanted) < 2 ? found : door.at + door.out * 1.4f;
-}
-
-static Object* weapon() {
-    for (Object* a : everything(il::cls("ScheduleOne.Cartel", "Ambush")))
-        for (const char* field : {"RangedWeapons", "MeleeWeapons"})
-            for (Object* w : il::array(il::get<Object*>(a, field, nullptr)))
-                if (il::alive(w)) return w;
-    return nullptr;
-}
-
-static Object* fightOf(Object* npc) {
-    Object* behaviour = il::call(npc, "get_Behaviour");
-    Object* fight = il::alive(behaviour) ? il::get<Object*>(behaviour, "CombatBehaviour", nullptr) : nullptr;
-    return il::alive(fight) ? fight : nullptr;
-}
-
-static void arm(Guard& g) {
-    static il::Held gun;
-    if (!il::alive(gun.object)) gun.set(weapon());
-    Object* fight = fightOf(npcs::object(g.id));
-    if (fight && gun.object) il::call(fight, "SetDefaultWeapon", {gun.object});
-}
-
-static void hire(const std::string& code, int post) {
-    Guard g;
-    g.code = code, g.post = post;
-    auto& all = doorsOf(code);
-    if (all.empty()) return;
-    const Door& door = all[(size_t)(post / 2) % all.size()];
-    npcs::Spec spec;
-    spec.name = "Guard", spec.look = npcs::Look::Tough, spec.place = postOf(g), spec.yaw = std::atan2(door.out.x, door.out.z) * 57.29578f, spec.health = 150;
-    for (unsigned char c : code) spec.seed = spec.seed * 31 + c;
-    spec.seed = spec.seed * 8 + (unsigned)post + 1;
-    g.id = npcs::spawn(spec);
-    if (!g.id) return;
-    npcs::talk(g.id, "Nobody gets past me.");
-    npcs::whenOver(g.id, [code](npcs::End how) {
-        if (how != npcs::End::Removed) fallen.push_back(code);
-    });
-    guards.push_back(g);
-}
-
-std::vector<std::string> guardsDown() { return std::exchange(fallen, {}); }
-
-static bool mine(Object* npc) {
-    return std::any_of(guards.begin(), guards.end(), [&](const Guard& g) { return npcs::object(g.id) == npc; });
-}
-
-static std::vector<Object*> raiders(const std::string& code) {
-    Object* all = nullptr;
-    il::getStatic(il::cls("ScheduleOne.NPCs", "NPCManager"), "NPCRegistry", &all);
-    std::vector<Object*> out;
-    if (code.empty()) return out;
-    Vec3 middle = middleOf(code);
-    for (Object* n : il::list(all)) {
-        if (!il::alive(n) || il::isA(n, il::cls("ScheduleOne.Police", "PoliceOfficer")) || flat(spot(n), middle) > 45 || mine(n) || !yes(n, "get_IsConscious")) continue;
-        Object* fight = fightOf(n);
-        if (raider(n) || (fight && il::get<bool>(fight, "<Enabled>k__BackingField", false))) out.push_back(n);
-    }
-    return out;
-}
-
-static void command(Guard& g, const std::vector<Object*>& foes) {
-    if (!npcs::object(g.id)) return;
-    if (foes.empty()) {
-        if (g.fighting) g.fighting = false, g.target = nullptr, npcs::walk(g.id, postOf(g));
-        return;
-    }
-    if (g.fighting && std::find(foes.begin(), foes.end(), g.target) != foes.end()) return;
-    if (!g.fighting) arm(g);
-    Vec3 at = npcs::placeOf(g.id);
-    g.target = *std::min_element(foes.begin(), foes.end(), [&](Object* a, Object* b) { return flat(spot(a), at) < flat(spot(b), at); });
-    g.fighting = npcs::fight(g.id, g.target);
-}
-
-void guardsTick(const State& s, float dt) {
-    static float wait;
-    if ((wait += dt) < 1) return;
-    wait = 0;
-    std::erase_if(guards, [&](const Guard& g) {
-        const Site* site = siteOf(s, g.code);
-        bool stays = npcs::exists(g.id) && site && g.post < site->guards && someoneNear(g.code, 100);
-        if (!stays) npcs::remove(g.id);
-        return !stays;
-    });
-    if (!npcs::ready()) return;
-    for (auto& site : s.sites) {
-        if (!site.standing() || !someoneNear(site.code, 75)) continue;
-        int here = (int)std::count_if(guards.begin(), guards.end(), [&](const Guard& g) { return g.code == site.code; });
-        for (int post = 0; post < guardsMost && here < site.standing(); post++) {
-            bool taken = std::any_of(guards.begin(), guards.end(), [&](const Guard& g) { return g.code == site.code && g.post == post; });
-            if (!taken) hire(site.code, post), here++;
-        }
-    }
-    bool fight = s.raid.stage == Stage::Fight && s.raid.live;
-    auto foes = fight ? raiders(s.raid.site) : std::vector<Object*>{};
-    for (auto& g : guards) command(g, g.code == s.raid.site ? foes : std::vector<Object*>{});
-}
-
-std::vector<Object*> guardBodies() {
-    std::vector<Object*> out;
-    for (auto& g : guards)
-        if (Object* body = npcs::object(g.id); body && yes(body, "get_IsConscious")) out.push_back(body);
-    return out;
-}
-
 void worldEnter() { worldLeave(); }
 
 void worldLeave() {
     for (auto& e : entrances) e.door.set(nullptr);
-    entrances.clear(), doors.clear(), guards.clear(), fallen.clear();
+    entrances.clear(), doors.clear(), guardsForget();
     barred.clear(), looked = false;
     crewForget();
 }

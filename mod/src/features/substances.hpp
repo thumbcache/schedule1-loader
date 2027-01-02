@@ -3,7 +3,7 @@
 #include <string>
 
 namespace substances {
-enum class Kind { Weed, Meth, Cocaine, Mushroom, Lsd, Mdma, Ketamine, Dmt, Hash, Edible, Vape, Beer, Wine, Spirit, Cocktail, Count };
+enum class Kind { Weed, Meth, Cocaine, Mushroom, Lsd, Mdma, Ketamine, Dmt, Hash, Edible, Vape, Beer, Wine, Spirit, Cocktail, Heroin, Count };
 enum class Way { Joint, Pipe, Bong, Snort, Blotter, Swallow, Eat, Vape, Drink, Shot, Count };
 
 struct Dose {

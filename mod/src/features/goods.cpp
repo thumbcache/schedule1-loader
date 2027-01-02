@@ -108,6 +108,7 @@ static Donors donorsOf(Object* component) {
 
 static Object* materialOf(const Coat& c, const Donors& donors) {
     Object* donor = c.clear ? donors.clear : donors.solid;
+    if (size_t end = c.image.rfind(".ltex"); donor && c.image.rfind("locks/tex/", 0) == 0) return models::detailed(donor, c.image, c.image.substr(0, end) + "_n.ltex", c.image.substr(0, end) + "_m.ltex");
     Object* m = donor ? models::material(donor, c.image, c.r, c.g, c.b, c.metal, c.gloss) : nullptr;
     if (!m || !c.clear) return m;
     float color[4] = {c.r, c.g, c.b, 0.2f};

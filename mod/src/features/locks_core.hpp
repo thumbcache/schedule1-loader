@@ -29,6 +29,8 @@ Plan shutterOf(int kit);
 
 struct Gate { int key = 0; Spot at; float yaw = 0, width = 1.3f; int shop = -1, room = -1; };
 std::vector<Gate> gates();
+constexpr Spot shackle{0.026f, 0.535f, 0.06f};
+Spot shackleOf(const Gate& g);
 struct Eye { int key = 0; Spot at; float yaw = 0; int shop = -1, room = -1, home = -1; bool inside = false; };
 std::vector<Eye> eyes();
 bool sees(const Eye& e, Spot body);

@@ -1,3 +1,4 @@
+#include "raid_road.hpp"
 #include "il2cpp.hpp"
 #include "jobs.hpp"
 #include "models.hpp"
@@ -128,8 +129,8 @@ void tidyCars() {
     last = GetTickCount();
     std::erase_if(retired, [](il::Held& h) {
         bool there = il::alive(h.object);
-        if (there && (yes(h.object, "get_IsOccupied") || loaded(h.object))) return false;
-        if (there) il::call(h.object, "DestroyVehicle");
+        if (there && (road::occupied(h.object) || loaded(h.object))) return false;
+        if (there) road::scrap(h.object);
         h.set(nullptr);
         return true;
     });

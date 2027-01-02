@@ -174,6 +174,103 @@ static void teethOf(Sheet& sheet, int part, const Flat& f, const Pose& pose, con
     }
 }
 
+uint8_t behindOf(const Flat& flat, int group) {
+    static constexpr uint8_t home[] = {Slat, Linen, Metal, Wine, Slat, Moss, Linen};
+    return cut::area(flat.rim) > 3 ? (uint8_t)Metal : home[(uint32_t(group) * 2654435761u >> 16) % 7];
+}
+
+struct Cover {
+    Pencil pencil;
+    std::vector<std::array<cut::P, 3>> tris;
+    cut::P low{1e9f, 1e9f}, high{-1e9f, -1e9f};
+    Vec3 across, along;
+    Cover(Sheet& sheet, const Flat& f, const Pose& pose, bool back) : pencil(sheet, f, pose, back), across(unturned(pose.turn, f.u)), along(unturned(pose.turn, f.v)) {
+        pencil.out = back ? -f.depth : 0;
+        if (f.tris.empty()) {
+            auto t = cut::triangulate(f.rim);
+            for (size_t i = 0; i + 2 < t.size(); i += 3) tris.push_back({f.rim[t[i]], f.rim[t[i + 1]], f.rim[t[i + 2]]});
+        }
+        for (size_t i = 0; i + 2 < f.tris.size(); i += 3) {
+            auto flat = [&](size_t k) { return cut::P{f.skin[f.tris[k]].x, f.skin[f.tris[k]].y}; };
+            tris.push_back({flat(i), flat(i + 1), flat(i + 2)});
+        }
+        for (auto& t : tris)
+            for (cut::P p : t) low = {std::min(low.x, p.x), std::min(low.y, p.y)}, high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+    }
+    Vec3 lean(bool upright, float angle) const { return unit(pencil.n * std::cos(angle) + (upright ? across : along) * std::sin(angle)); }
+    static void keep(cut::Shape& s, bool upright, float edge, bool above) {
+        cut::Shape out;
+        auto height = [&](cut::P p) { return ((upright ? p.x : p.y) - edge) * (above ? 1.f : -1.f); };
+        for (size_t i = 0; i < s.size(); i++) {
+            cut::P a = s[i], b = s[(i + 1) % s.size()];
+            float x = height(a), y = height(b);
+            if (x >= 0) out.push_back(a);
+            if ((x > 0 && y < 0) || (x < 0 && y > 0)) out.push_back(cut::mix(a, b, x / (x - y)));
+        }
+        s = std::move(out);
+    }
+    void band(int look, bool upright, float from, float to, float first, float last, float lift = 0) {
+        Sheet& sheet = pencil.sheet;
+        for (auto& t : tris) {
+            auto side = [&](cut::P p) { return upright ? p.x : p.y; };
+            if (std::max({side(t[0]), side(t[1]), side(t[2])}) <= from || std::min({side(t[0]), side(t[1]), side(t[2])}) >= to) continue;
+            cut::Shape s{t[0], t[1], t[2]};
+            keep(s, upright, from, true), keep(s, upright, to, false);
+            for (size_t i = 1; i + 1 < s.size(); i++) {
+                size_t at = sheet.normals.size();
+                cut::P p[3] = {s[0], s[i], s[i + 1]};
+                pencil.tri(1 + look, p[0], p[1], p[2], pencil.n, lift);
+                if (pencil.back) std::swap(p[1], p[2]);
+                for (int k = 0; k < 3; k++) sheet.normals[at + k] = lean(upright, first + (last - first) * std::clamp((side(p[k]) - from) / std::max(to - from, 1e-5f), 0.f, 1.f));
+            }
+        }
+    }
+};
+
+static void slats(Cover& c, int look) {
+    float pitch = look == Metal ? 0.062f : 0.05f;
+    for (float top = c.high.y; top > c.low.y; top -= pitch) {
+        float foot = top - pitch, lip = foot + pitch * 0.13f, belly = foot + pitch * 0.62f;
+        c.band(Shade, false, foot, lip, 0, 0);
+        c.band(look, false, lip, belly, -0.55f, 0.12f), c.band(look, false, belly, top, 0.12f, 0.62f);
+    }
+    float wide = c.high.x - c.low.x;
+    int cords = std::max(2, (int)std::lround(wide / 0.7f));
+    for (int i = 0; i < cords; i++) {
+        float x = c.low.x + wide * (i + 0.5f) / cords;
+        c.band(Shade, true, x - 0.002f, x + 0.002f, 0, 0, 0.0008f);
+    }
+}
+
+static void folds(Cover& c, int look, uint32_t seed) {
+    cut::Dice dice(seed);
+    static constexpr int strips = 14;
+    float middle = (c.low.x + c.high.x) / 2;
+    for (float x = c.low.x; x < c.high.x;) {
+        float wide = dice.range(0.07f, 0.16f), deep = dice.range(0.5f, 1.f), crest = dice.range(0.36f, 0.6f), steep = dice.range(0.7f, 1.1f);
+        auto slope = [&](float t) { return t < crest ? t / crest - 1 : (t - crest) / (1 - crest); };
+        for (int i = 0; i < strips; i++) {
+            float a = float(i) / strips, b = float(i + 1) / strips, side = slope((a + b) / 2), dark = std::pow(std::fabs(side), 1.7f) * deep;
+            int tone = std::clamp((int)(dark * 5.2f + (side > 0 ? 0.35f : 0.f)), 0, 4);
+            c.band(look + tone, true, x + wide * a, x + wide * b, slope(a) * steep * deep, slope(b) * steep * deep);
+        }
+        x += wide;
+    }
+    if (c.high.x - c.low.x > 0.8f) {
+        float gap = dice.range(0.004f, 0.01f);
+        c.band(Shade, true, middle - gap, middle + gap, 0, 0, 0.0008f);
+        c.band(look + 3, true, middle + gap, middle + gap + 0.012f, 0.5f, 0.2f, 0.0008f);
+    }
+}
+
+static void backing(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool back) {
+    if (!s.behind) return face(sheet, 1 + Hollow, s.flat, pose, back);
+    if (sheet.points.size() > 36000) return face(sheet, 1 + s.behind, s.flat, pose, back);
+    Cover cover(sheet, s.flat, pose, back);
+    if (s.behind == Slat || s.behind == Metal) slats(cover, s.behind);
+    else folds(cover, s.behind, seed);
+}
+
 void drawSite(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool hidden) {
     bool open = s.pane->flags & Open, both = s.pane->flags & Double;
     if (s.state < Broken && hidden) {
@@ -187,7 +284,7 @@ void drawSite(Sheet& sheet, const Site& s, const Pose& pose, uint32_t seed, bool
     if (s.state < Broken) return;
     if (s.state == Broken) teethOf(sheet, 1 + (open ? Clear : Tinted), s.flat, pose, s, seed);
     if (open) return;
-    face(sheet, 1 + Hollow, s.flat, pose, false);
-    if (both) face(sheet, 1 + Hollow, s.flat, pose, true);
+    backing(sheet, s, pose, seed, false);
+    if (both) backing(sheet, s, pose, seed, true);
 }
 }

@@ -28,6 +28,11 @@ Plan shutterOf(int kit) {
     return {false, "The shutter is down. Cutting pliers or an angle grinder open it", "", Game::None, false};
 }
 
+Spot shackleOf(const Gate& g) {
+    float s = std::sin(g.yaw), c = std::cos(g.yaw);
+    return {g.at.x + c * shackle.x + s * shackle.z, g.at.y + shackle.y, g.at.z - s * shackle.x + c * shackle.z};
+}
+
 static bool sells(const insides::Inside& r) {
     return r.home < 0 && r.place.id != "pharmacy" && std::any_of(r.takes.begin(), r.takes.end(), [](auto& t) { return !std::strcmp(t.goods->kind, "till"); });
 }

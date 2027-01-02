@@ -8,6 +8,8 @@
 #include "style.hpp"
 #include "toll_game.hpp"
 #include "toll_poses.hpp"
+#include "spew.hpp"
+#include "spew_core.hpp"
 #include "trips.hpp"
 #include "use_voice.hpp"
 #include "weapons.hpp"
@@ -192,10 +194,14 @@ static void throwUp(const Frame& f, bool forced) {
 static void beSick(const Frame& f, float before) {
     if (!carOf(f) && moves::free()) {
         moves::Task t;
-        t.figure = sick(s.actTime), t.root = {moves::feetNow(), camera::looking(s.way)}, t.stand = s.stand, t.lean = sickLean(s.actTime), t.hold = true;
+        t.figure = sick(s.actTime), t.root = {moves::feetNow(), camera::looking(s.way)}, t.stand = s.stand, t.hold = t.first = true;
+        t.lean = use::turn(t.root.facing, sickLean(s.actTime));
+        t.focus = t.root.at + use::turn(t.root.facing, {0, 0, 0.3f}), t.gaze = use::during(s.actTime, 0.1f, 0.7f, sickTime - 0.8f, sickTime);
         moves::work(t);
+        spew::pour(t.root.at + use::turn(t.root.facing, sickMouth(s.actTime)), use::turn(t.root.facing, sickWay(s.actTime)), spew::muchAt(s.actTime), f.dt);
     }
-    if (before < sickAt - 0.35f && s.actTime >= sickAt - 0.35f) use::voice::retch(f.camera);
+    for (float at : {sickAt - 0.35f, sickAt + 0.95f, sickAt + 2.3f})
+        if (before < at && s.actTime >= at) use::voice::retch(f.camera);
     if (!s.applied && s.actTime >= sickAt) {
         s.applied = true;
         trips::change([](Loads& l) { l.vomit(s.forced ? 0.88f : 0.6f); });

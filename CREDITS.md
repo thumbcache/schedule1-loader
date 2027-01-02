@@ -48,7 +48,7 @@ Everything in `assets/drinks` was made for this mod: bottles, glasses, garnishes
 Everything in `assets/drugs` was made for this mod: all models, pictures, label and icons. Nothing was downloaded, and there are no brand names or logos.
 
 ## Glass
-The glass sounds are made in code and need no file. When it is loaded, the game's own recording `Car_Medium_Light_Smash_Glass_01` is played from the game's memory. It is not copied or shipped. No outside sound, model or texture is used.
+Window glass is cut from recordings on freesound.org, all in the public domain (CC0 1.0): 575283 by TRP, 452667 by kyles, 448004 by Kneeling, 511784 by jerry.berumen, 369071 by LazyLids, 778608 by BlondPanda. Changed: shortened, levelled, low rumble removed. Knocks on wood, splinters and cardboard are calculated in the code. Small bottles use the game's own recordings from its memory, they are not copied or shipped.
 
 # Treatment assets
 
@@ -127,4 +127,22 @@ The black market app icon in `assets/attach/market` was drawn for this mod. No o
 - Roulette tables (`assets/roulette`, `assets/places/tex/roulette_*`): based on "Casino Roulette Table" by cephei, Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/), http://www.blendswap.com/blends/view/72520. Changed by us: glass and its holders left out, size and proportions fitted to our wheel, arm rest, brass trim, chips and base mouldings added, wheel rebuilt round our ball track, all pictures replaced. All pictures (wood, cloth, leather, numbers, chips) are our own, none of the original ones are used. The numbers are set in Noto Sans (SIL Open Font License).
 
 ## Car sounds
-Cut from recordings on freesound.org, all in the public domain (CC0 1.0): 488956 by sv650nut, 535944 by marksayer, 535038 by FreeCarSoundsGaming, 339703 and 339137 by FFKoenigsegg20012017, 332636 by Superhollyward, 478756 by richwise, 484191 by Janosch-JR, 540179 by SubwaySandwitch420, 797835 by modusmogulus, 71738 and 71740 by audible-edge, 351380 by Kinoton, 180933 by jc144940, 659544 by EwanPenman11.
+Cut from recordings on freesound.org, all in the public domain (CC0 1.0): 488956 by sv650nut, 535944 by marksayer, 535038 by FreeCarSoundsGaming, 339703 and 339137 by FFKoenigsegg20012017, 332636 by Superhollyward, 478756 by richwise, 484191 by Janosch-JR, 540179 by SubwaySandwitch420, 797835 by modusmogulus, 71738 and 71740 by audible-edge, 351380 by Kinoton, 180933 by jc144940, 659544 by EwanPenman11. Added later: 71736, 71737, 71741, 76805 and 76806 by audible-edge (tyres), 675723 and 481663 by craigsmith, 351738 by nsstudios and 140384 by lovretta (exhaust bangs), 637914 by kyles (diesel), 885540 by vladik6344 (angle grinder).
+
+
+## Hands
+
+- Five finger hands: cut from the MakeHuman base mesh, http://www.makehumancommunity.org, licence CC0. Changed: cut at the wrist, made smoother, posed by this mod.
+- Safes, angle grinder, bolt cutter, crowbar and what lies in the safes: made for this mod.
+
+## Helicopter
+
+- Rotor sound: "R03-02-Helicopter Flying in Place" by craigsmith, https://freesound.org/s/479511/, licence CC0. Changed: cut to a loop, one channel. The helicopter itself is modelled for this mod.
+- Farm: beds, crops, shed and bench made for this mod. Wood and painted metal as above. Soil (farm_soil) and roof (corrugated_iron_02) from Poly Haven, licence CC0. Changed: made darker or lighter, made smaller.
+- Car alarm: cut from "Car Horn Honk.wav" by DeVern, freesound 349922, licence CC0.
+- Police helicopter, pizza bag: shapes and surfaces made for this mod.
+
+## Coins
+
+- Coin jar, cash box, coin drawer, coins and pouch (`assets/locks`): modelled and textured for this mod.
+- Coin sounds (`assets/locks/coin_*.snd`): cut from recordings on freesound.org, all in the public domain (CC0 1.0): 383719 by deleted_user_7146007, 772975 by Licorne_En_Fer, 776506 by nicoproson, 334969 by dominictreis, 363089 by TheWoodlandNomad, 510735 by HoseNoseSounds, 823147 by SpinOpel, 630018 by Flem0527, 720040 by mikepopescu, 829762 by randbsoundbites, 762391 by FOSSarts, 186408 by nauix26, 378269 by 13GPanska_Jirova_Tereza, 591596 by painted-panda. Changed: cut, one channel, lowest tones taken out, loudness evened.

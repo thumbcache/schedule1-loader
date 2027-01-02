@@ -8,6 +8,7 @@
 #include "module.hpp"
 #include "club_door.hpp"
 #include "places_build.hpp"
+#include "props_world.hpp"
 #include "robbery.hpp"
 #include <memory>
 
@@ -28,6 +29,12 @@ static auto& shutters = *new std::vector<std::unique_ptr<Shutter>>;
 static auto& cameras = *new std::vector<std::unique_ptr<Camera>>;
 static float wait;
 static bool ready;
+
+bool shutterDown(int key) {
+    for (auto& s : shutters)
+        if (s->gate.key == key) return s->down > 0.5f;
+    return false;
+}
 
 static Class* unity(const char* name) { return il::cls("UnityEngine", name); }
 static Object* clock() { return il::singleton(il::cls("ScheduleOne.GameTime", "TimeManager")); }
@@ -52,15 +59,13 @@ static void move(Object* o, Vec3 to) { il::call(places::transformOf(o), "set_loc
 
 static void build(Shutter& s) {
     s.built = true;
-    Object *curtain = models::mesh("locks/curtain.mesh"), *rails = models::mesh("locks/rails.mesh"), *lock = models::mesh("locks/padlock.mesh");
-    Object *steel = places::paint("paint-8a9096"), *dark = places::paint("paint-3b4046"), *brass = places::paint("paint-b99a55"), *shine = places::paint("paint-b9bcc0");
-    Object* root = curtain && rails && lock && steel && dark && brass && shine ? rootAt("leet shutter", s.gate.at, s.gate.yaw) : nullptr;
+    Object* root = rootAt("leet shutter", s.gate.at, s.gate.yaw);
     if (!root) return logf("locks: a shutter could not be made");
     s.root.set(root);
     Object* t = places::transformOf(root);
-    Object *frame = models::attach(t, "leet rails", rails, {steel, dark}, 0), *sheet = models::attach(t, "leet curtain", curtain, {steel, dark}, 0), *hanging = models::attach(t, "leet padlock", lock, {brass, shine}, 0);
-    if (!il::alive(frame) || !il::alive(sheet) || !il::alive(hanging)) return;
-    scale(frame, {s.gate.width, 1, 1}), move(sheet, {0, 2.32f, 0}), move(hanging, {0, 0.02f, 0.06f});
+    Object *frame = props::make(t, "rails"), *sheet = props::make(t, "curtain"), *hanging = props::make(t, "padlock");
+    if (!il::alive(frame) || !il::alive(sheet) || !il::alive(hanging)) return logf("locks: a shutter could not be made");
+    scale(frame, {s.gate.width, 1, 1}), move(sheet, {0, 2.32f, 0}), move(hanging, {0, 0.42f, 0.06f});
     s.curtain.set(sheet), s.lock.set(hanging);
     Object* box = il::call(sheet, "AddComponent", {il::typeOf(unity("BoxCollider"))}, "Type");
     Vec3 middle{0, -1.15f, 0}, size{1, 2.3f, 0.08f};
@@ -69,8 +74,7 @@ static void build(Shutter& s) {
 
 static bool within(int room, Vec3 me) {
     const insides::Inside& r = insides::rooms()[room];
-    places::Spot l = places::toLocal(r.place, places::spot(me));
-    return std::fabs(l.x - r.span.at.x) < r.span.size.x / 2 && std::fabs(l.z - r.span.at.z) < r.span.size.z / 2;
+    return insides::indoors(r, places::toLocal(r.place, places::spot(me)));
 }
 static bool insideShop(int shop, int room, Vec3 me) { return shop >= 0 ? robbery::insideOf({me.x, me.y, me.z}) == shop : within(room, me); }
 static bool closed(int shop, int room) { return shop >= 0 ? robbery::shopClosed(shop) : !insides::openAt(insides::rooms()[room], minute()); }
@@ -150,16 +154,10 @@ static void tick(const Frame& f) {
     if (f.paused) return;
     Vec3 me = nights::feet(f);
     for (auto& s : shutters) tend(*s, me, f.dt);
-    static float gathered, spark;
+    static float gathered;
     if ((gathered += f.dt) > 0.2f) {
         for (auto& c : cameras) watch(*c, me, now, gathered);
         gathered = 0;
-    }
-    if (now.grinding && (spark -= f.dt) < 0) {
-        Vec3 look = panes::turned(panes::poseOf(places::transformOf(f.camera)).turn, {0, 0, 1});
-        lamps::sparks(me + Vec3{look.x * 0.75f, 0.9f, look.z * 0.75f}, look * -1.f);
-        robbery::noise(robbery::Noise::Scratch, {me.x, me.y + 1, me.z}, 1);
-        spark = 0.22f;
     }
 }
 

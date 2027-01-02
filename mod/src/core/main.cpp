@@ -18,6 +18,8 @@ const std::wstring& gameDir() {
 void logf(const char* fmt, ...) {
     static std::mutex m;
     std::lock_guard lock(m);
+    static bool moved = MoveFileExW((gameDir() + L"leet-menu.log").c_str(), (gameDir() + L"leet-menu-before.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+    (void)moved;
     static FILE* f = _wfopen((gameDir() + L"leet-menu.log").c_str(), L"w");
     if (!f) return;
     va_list ap;

@@ -52,64 +52,118 @@ inline void addClinks(std::vector<float>& out, cut::Dice& dice, int many, float 
     }
 }
 
+inline void addGlass(std::vector<float>& out, cut::Dice& dice, float at, float loud, float pitch, float fade) {
+    static constexpr float over[] = {1, 1.83f, 2.41f, 3.17f, 4.36f, 5.62f}, share[] = {1, 0.62f, 0.5f, 0.28f, 0.16f, 0.08f};
+    size_t from = size_t(at * soundRate);
+    for (int k = 0; k < 6; k++) {
+        float tone = pitch * over[k] * dice.range(0.94f, 1.06f);
+        if (tone > 11000) break;
+        float step = 6.2831853f * tone / soundRate, phase = dice.range(0, 6.28f), turn = 2 * std::cos(step);
+        float fall = std::exp(-1 / (fade / (1 + k * 0.9f) * soundRate)), a = std::sin(phase - step), b = std::sin(phase), level = loud * share[k] * dice.range(0.5f, 1.2f);
+        for (size_t i = from; i < out.size() && level > 0.0003f; i++, level *= fall) {
+            out[i] += level * b * std::min(1.f, (i - from) / (soundRate * 0.00015f));
+            float next = turn * b - a;
+            a = b, b = next;
+        }
+    }
+    addWash(out, dice, {at, loud * 0.5f, 0.0011f, 0.3f});
+}
+
+inline void addRain(std::vector<float>& out, cut::Dice& dice, int many, float from, float span, float low, float high, float loud, float fade) {
+    for (int i = 0; i < many; i++) {
+        float part = dice.unit(), at = from + span * part * part, size = dice.unit();
+        addGlass(out, dice, at, loud * dice.range(0.12f, 1.f) * dice.range(0.3f, 1.f) * (1 - 0.8f * part), high * std::pow(low / high, size), fade * (0.4f + size) * dice.range(0.5f, 1.3f));
+    }
+}
+
+inline void addRoom(std::vector<float>& out, float much) {
+    static constexpr float late[] = {0.0113f, 0.0191f, 0.0297f, 0.0433f, 0.0612f}, share[] = {0.5f, 0.42f, 0.33f, 0.24f, 0.16f};
+    std::vector<float> dry = out;
+    float soft = 0;
+    for (size_t i = 0; i < out.size(); i++) {
+        float sum = 0;
+        for (int k = 0; k < 5; k++)
+            if (size_t back = size_t(late[k] * soundRate); i >= back) sum += dry[i - back] * share[k];
+        soft += (sum - soft) * 0.33f;
+        out[i] += soft * much;
+    }
+}
+
+inline std::vector<float> settle(std::vector<float> out, float top, float drive, float room) {
+    addRoom(out, room);
+    float keep = 1 - std::exp(-6.2831853f * top / soundRate), one = 0, two = 0;
+    for (float& v : out) one += (v - one) * keep, two += (one - two) * keep, v = two;
+    return finish(std::move(out), drive);
+}
+
 inline std::vector<float> holeSound(uint32_t seed) {
     cut::Dice dice(seed);
-    auto out = silence(0.55f);
-    addWash(out, dice, {0, 1.4f, 0.007f, 0.2f});
-    addWash(out, dice, {0.002f, 0.5f, 0.04f, 0.55f});
-    addClinks(out, dice, 7, 0, 0.03f, 1.5f, 1900, 6800, 0.45f, 0.018f);
-    addClinks(out, dice, 9, 0.08f, 0.36f, 1.4f, 3800, 9000, 0.09f, 0.02f);
-    return finish(std::move(out), 1.5f);
+    auto out = silence(0.6f);
+    addWash(out, dice, {0, 1.1f, 0.005f, 0.2f});
+    addGlass(out, dice, 0, 1.1f, dice.range(1500, 1900), 0.014f);
+    addGlass(out, dice, 0.002f, 0.8f, dice.range(2300, 3100), 0.02f);
+    addRain(out, dice, 11, 0.02f, 0.45f, 2200, 5200, 0.26f, 0.022f);
+    return settle(std::move(out), 9500, 1.15f, 0.35f);
 }
 
 inline std::vector<float> crackSound(uint32_t seed) {
     cut::Dice dice(seed);
-    auto out = silence(0.4f);
-    addWash(out, dice, {0, 0.7f, 0.012f, 0.12f});
-    for (int i = 0; i < 9; i++) addWash(out, dice, {0.004f + 0.13f * dice.unit() * dice.unit(), dice.range(0.3f, 1.f), dice.range(0.002f, 0.006f), dice.range(0.3f, 0.6f)});
-    addClinks(out, dice, 8, 0, 0.12f, 1.8f, 1700, 5600, 0.32f, 0.015f);
-    return finish(std::move(out), 1.4f);
+    auto out = silence(0.45f);
+    addWash(out, dice, {0, 0.9f, 0.006f, 0.12f});
+    addGlass(out, dice, 0, 1, dice.range(1000, 1400), 0.012f);
+    for (int i = 0; i < 10; i++) {
+        float at = 0.16f * dice.unit() * dice.unit();
+        addWash(out, dice, {at, dice.range(0.15f, 0.6f), dice.range(0.001f, 0.003f), dice.range(0.2f, 0.4f)});
+        addGlass(out, dice, at, dice.range(0.1f, 0.4f), dice.range(1700, 3900), 0.008f);
+    }
+    return settle(std::move(out), 8500, 1.1f, 0.4f);
 }
 
 inline std::vector<float> smallSound(uint32_t seed) {
     cut::Dice dice(seed);
-    auto out = silence(1.1f);
-    addWash(out, dice, {0, 1.3f, 0.02f, 0.25f});
-    addWash(out, dice, {0.003f, 0.7f, 0.1f, 0.5f});
-    addClinks(out, dice, 60, 0, 0.7f, 2.4f, 2100, 8600, 0.3f, 0.028f);
-    return finish(std::move(out), 1.6f);
+    auto out = silence(1.3f);
+    addWash(out, dice, {0, 1.5f, 0.009f, 0.16f});
+    addWash(out, dice, {0.002f, 0.28f, 0.045f, 0.22f});
+    for (int i = 0; i < 9; i++) addGlass(out, dice, 0.02f * dice.unit(), dice.range(0.5f, 1.f), dice.range(1300, 3600), dice.range(0.012f, 0.03f));
+    addRain(out, dice, 42, 0.03f, 1.0f, 1700, 4800, 0.34f, 0.032f);
+    return settle(std::move(out), 9000, 1.2f, 0.4f);
 }
 
 inline std::vector<float> bigSound(uint32_t seed) {
     cut::Dice dice(seed);
-    auto out = silence(1.9f);
-    addWash(out, dice, {0, 1.5f, 0.03f, 0.08f});
-    addWash(out, dice, {0.004f, 0.9f, 0.19f, 0.4f});
-    addPing(out, dice, {0, 0.8f, 170, 0.05f});
-    for (int i = 0; i < 7; i++) addWash(out, dice, {0.05f + 0.5f * dice.unit(), dice.range(0.3f, 0.7f), dice.range(0.015f, 0.05f), 0.35f});
-    addClinks(out, dice, 110, 0, 1.4f, 2.1f, 1200, 7800, 0.3f, 0.045f);
-    return finish(std::move(out), 1.7f);
+    auto out = silence(2.3f);
+    addWash(out, dice, {0, 2.4f, 0.016f, 0.07f});
+    addWash(out, dice, {0.002f, 0.42f, 0.08f, 0.2f});
+    addPing(out, dice, {0, 1.1f, dice.range(120, 165), 0.045f});
+    addPing(out, dice, {0.001f, 0.6f, dice.range(340, 480), 0.03f});
+    for (int i = 0; i < 16; i++) addGlass(out, dice, 0.05f * dice.unit(), dice.range(0.5f, 1.f), dice.range(780, 2700), dice.range(0.015f, 0.045f));
+    for (int i = 0; i < 5; i++) {
+        float at = dice.range(0.18f, 0.85f);
+        addWash(out, dice, {at, dice.range(0.2f, 0.5f) * (1.1f - at), 0.006f, 0.15f});
+        for (int k = 0; k < 4; k++) addGlass(out, dice, at + 0.02f * dice.unit(), dice.range(0.2f, 0.55f) * (1.1f - at), dice.range(1000, 2900), 0.026f);
+    }
+    addRain(out, dice, 90, 0.04f, 1.9f, 1300, 4600, 0.36f, 0.036f);
+    return settle(std::move(out), 8500, 1.25f, 0.45f);
 }
 
 inline std::vector<float> fallSound(uint32_t seed) {
     cut::Dice dice(seed);
-    auto out = silence(0.95f);
-    addWash(out, dice, {0, 0.8f, 0.014f, 0.25f});
-    for (int i = 0; i < 6; i++) addWash(out, dice, {0.01f + 0.22f * dice.unit(), dice.range(0.2f, 0.6f), 0.008f, 0.4f});
-    addClinks(out, dice, 34, 0, 0.65f, 1.9f, 1800, 8400, 0.32f, 0.034f);
-    return finish(std::move(out), 1.4f);
+    auto out = silence(1.0f);
+    addWash(out, dice, {0, 0.5f, 0.005f, 0.14f});
+    for (int i = 0; i < 4; i++) addGlass(out, dice, 0.03f * dice.unit(), dice.range(0.4f, 1.f), dice.range(1500, 3200), 0.026f);
+    addRain(out, dice, 24, 0.01f, 0.75f, 1900, 5000, 0.5f, 0.03f);
+    return settle(std::move(out), 9000, 1.1f, 0.35f);
 }
 
 inline std::vector<float> crunchSound(uint32_t seed) {
     cut::Dice dice(seed);
     auto out = silence(0.34f);
-    addWash(out, dice, {0, 0.18f, 0.05f, 0.2f});
-    for (int i = 0; i < 34; i++) {
-        float at = 0.2f * dice.unit();
-        addWash(out, dice, {at, dice.range(0.15f, 1.f) * (at < 0.12f ? 1 : 0.5f), dice.range(0.0012f, 0.005f), dice.range(0.2f, 0.65f)});
+    for (int i = 0; i < 30; i++) {
+        float at = 0.2f * dice.unit(), loud = dice.range(0.15f, 1.f) * (at < 0.12f ? 1 : 0.5f);
+        addWash(out, dice, {at, loud, dice.range(0.001f, 0.004f), dice.range(0.1f, 0.3f)});
+        if (i % 2) addGlass(out, dice, at, loud * 0.35f, dice.range(2000, 4800), 0.005f);
     }
-    addClinks(out, dice, 10, 0, 0.2f, 1, 3200, 9000, 0.12f, 0.008f);
-    return finish(std::move(out), 1.3f);
+    return settle(std::move(out), 7500, 1.15f, 0.2f);
 }
 
 inline void addKnock(std::vector<float>& out, cut::Dice& dice, float at, float loud, float pitch, float fade) {

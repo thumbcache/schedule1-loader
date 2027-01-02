@@ -65,7 +65,7 @@ static Object* shell(const char* name, Object* mesh, const std::vector<Object*>&
     Object* renderer = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshRenderer"))}, "Type");
     Object* list = il::newArray(engineClass("Material"), materials.size());
     if (!il::alive(filter) || !il::alive(renderer) || !list) return destroy(made), nullptr;
-    memcpy((char*)list + 0x20, materials.data(), materials.size() * sizeof(Object*));
+    for (size_t i = 0; i < materials.size(); i++) il::put(list, i, materials[i]);
     il::call(filter, "set_sharedMesh", {mesh});
     il::call(renderer, "set_sharedMaterials", {list});
     il::call(renderer, "set_shadowCastingMode", {&none});

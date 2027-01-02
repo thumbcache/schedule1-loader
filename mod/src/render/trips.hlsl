@@ -95,8 +95,8 @@ Two trip(V v) {
     float s, k;
     sincos(roll, s, k);
     p = float2(p.x * k - p.y * s, p.x * s + p.y * k);
-    p *= 1 - abs(roll) * 0.9 - sway * 0.02 - beat * 0.012 * r0;
-    p += sway * 0.011 * float2(sin(time * 0.71), sin(time * 0.53 + 1));
+    p *= 1 - abs(roll) * 0.9 - sway * 0.036 - beat * 0.012 * r0;
+    p += sway * 0.02 * float2(sin(time * 0.71), sin(time * 0.53 + 1));
     float2 rim = saturate(1 - pow(p / float2(aspect, 1) * 2, 2));
     p *= 1 + away * 0.48 * rim.x * rim.y;
 
@@ -131,7 +131,7 @@ Two trip(V v) {
         c.b = scene.SampleLevel(mirror, toUv(p - part), 0).b;
     }
     [branch] if (twin > 0) {
-        float a = time * 0.21, gap = twin * (0.02 + 0.016 * sin(time * 0.43 * slow));
+        float a = time * 0.21, gap = twin * (0.027 + 0.02 * sin(time * 0.43 * slow));
         float2 q = float2(cos(a * 0.6) * gap, sin(a) * gap * 0.35);
         float3 left = scene.SampleLevel(mirror, toUv(p - q), 0).rgb, other = scene.SampleLevel(mirror, toUv(p + q), 0).rgb;
         c = lerp(c, lerp(left, other, 0.45), saturate(twin * 3));

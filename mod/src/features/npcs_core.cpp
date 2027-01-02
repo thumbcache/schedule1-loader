@@ -98,7 +98,7 @@ static bool give(Id id, Order order, Object* target = nullptr) {
     if (!p || p->over) return false;
     if (p->ready && !p->street && p->named < 0) stopAct(*p);
     p->order = order, p->sent = p->arrived = false, p->next = 0, p->stuck = 0, p->moved = now;
-    p->target.set(target);
+    p->target.set(target), p->chosen = target != nullptr;
     return true;
 }
 bool wait(Id id) { return give(id, Order::Wait); }

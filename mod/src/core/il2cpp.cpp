@@ -241,6 +241,15 @@ bool setRef(Object* owner, const char* field, Object* value) {
     return true;
 }
 
+void put(Object* array, size_t index, Object* value) { il2cpp_gc_wbarrier_set_field(array, (void**)((char*)array + 0x20) + index, value); }
+
+void stored(Object* array, size_t bytes) {
+    for (size_t at = 0; at + 8 <= bytes; at += 8) {
+        void** slot = (void**)((char*)array + 0x20 + at);
+        il2cpp_gc_wbarrier_set_field(array, slot, (Object*)*slot);
+    }
+}
+
 bool detour(void* target, void* replacement, void** original) {
     static bool started = MH_Initialize() == MH_OK;
     static HookChain& chain = *new HookChain;
@@ -263,6 +272,7 @@ bool growArray(Object* owner, const char* field, size_t count, size_t elementSiz
     Object* fresh = il2cpp_array_new_specific(classOf(old), count);
     if (!fresh) return false;
     memcpy((char*)fresh + 0x20, (char*)old + 0x20, had * elementSize);
+    stored(fresh, had * elementSize);
     il2cpp_gc_wbarrier_set_field(owner, (void**)slot, fresh);
     return true;
 }

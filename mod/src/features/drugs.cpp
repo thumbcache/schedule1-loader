@@ -79,7 +79,9 @@ Look lookOf(const std::string& id) {
 }
 
 Look mixed(const std::string& product, const std::string& mixer) {
-    Family from = lookOf(product).family;
+    Look now = lookOf(product);
+    Family from = now.family;
+    if (keepsLook(from)) return now;
     if (kindOf(from)) return {from, variantOf(from, artOf(mixer))};
     if (from != Family::Plain) return {Family::Blotter, artOf(mixer)};
     if (strain(product) && mixer == "mouthwash") return {Family::Vial, -1};
@@ -110,6 +112,9 @@ static substances::Dose doseFor(const std::string& id, int type) {
     if (look.family == Family::Dmt) return {Kind::Dmt, Way::Vape, 0.95f, 1, id};
     if (look.family == Family::Edible) return {Kind::Edible, Way::Eat, 0.65f, 1, id};
     if (look.family == Family::Vape) return {Kind::Vape, Way::Vape, 0.55f, 1, id};
+    if (look.family == Family::Coke) return {Kind::Cocaine, Way::Snort, 0.8f, 1, id};
+    if (look.family == Family::Heroin) return {Kind::Heroin, look.art ? Way::Snort : Way::Pipe, look.art == 2 ? 0.9f : 0.75f, 1, id};
+    if (look.family == Family::Crack) return {Kind::Cocaine, Way::Pipe, 1, 1, id};
     if (look.family == Family::Vial) return {Kind::Lsd, Way::Blotter, 0.95f, 1, id};
     if (look.family == Family::Blotter) return {Kind::Lsd, Way::Blotter, 0.75f, 1, id};
     if (type == 1) return {Kind::Meth, Way::Pipe, 0.75f, 1, id};
@@ -181,6 +186,8 @@ static void settings() {
     if (ui::gameTick("New drugs", value)) newWanted = value, saveOptions();
     ui::hintText("Mix these at the mixing station. Mix the result again to change its look. With friends, the host's setting applies to finished mixes.");
     ui::hintText("Pills: energizing meth and Addy. Ketamine: sedating cocaine and Paracetamol.");
+    ui::hintText("Any cocaine with a Donut turns pink, Energy Drink blue, Cuke green, Iodine purple, Chili red, Motor Oil black.");
+    ui::hintText("Any cocaine with Gasoline makes black tar heroin, Flu Medicine brown, Viagor white. With a Battery it makes crack.");
     ui::hintText("DMT: a special mushroom strain and Battery. Hash: foggy weed and Motor Oil.");
     ui::hintText("Gummies: calorie-dense weed and Banana. Brownies: the same weed and Mega Bean.");
     ui::hintText("Vapes: bright-eyed weed and Mouth Wash.");

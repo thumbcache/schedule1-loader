@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "drugs_model.hpp"
+#include "exhaust.hpp"
 #include "goods.hpp"
 #include "il2cpp.hpp"
 #include "inventory_slot.hpp"
@@ -167,7 +168,7 @@ static std::string why(const Frame& f, Object* held) {
     auto add = [&](bool on, const char* name) { if (on) out += std::string(out.empty() ? "" : ", ") + name; };
     add(f.gun || holdsWeapon(held), "weapon"), add(f.paused, "paused"), add(f.covered, "menu"), add(toll::down(), "down");
     for (const char* state : {"get_IsInVehicle", "get_IsArrested", "get_IsUnconscious", "get_IsSleeping", "get_IsRagdolled", "get_IsTased", "get_IsSkating"}) add(flag(f.player, state), state + 6);
-    add(!il::get<bool>(f.camera, "<CanLook>k__BackingField", false), "no look"), add(overridden(f.camera), "camera taken");
+    add(!il::get<bool>(f.camera, "<CanLook>k__BackingField", false), "no look"), add(overridden(f.camera), "camera taken"), add(game::focusing(f.camera), "view pushed");
     add(il::value(il::call(f.camera, "get_ActiveUIElementCount"), 0) > 0, "screen open");
     return out.empty() ? "nothing" : out;
 }
@@ -314,6 +315,14 @@ static void shortcuts(const Frame& f, Object* held) {
     if (skip && play.rush() && game) shortenGameWait(held);
 }
 
+static void smokeOut(const Scene& s, substances::Way way) {
+    using substances::Way;
+    if (way != Way::Joint && way != Way::Vape && way != Way::Pipe && way != Way::Bong) return;
+    V tip = s.tip * (1 / viewSize);
+    exhaust::breathe(s.exhale, way == Way::Vape ? 0 : way == Way::Joint ? 1 : way == Way::Bong ? 2 : 3);
+    if (way != Way::Vape) exhaust::smoulder(tip.x, tip.y, tip.z, s.wisp);
+}
+
 static void advance(const Frame& f, Object* held, Block block) {
     bool switched = begunSlot != slotOf(f.inventory);
     if (block == Hard) return finish(holdsWeapon(held) || f.gun);
@@ -328,6 +337,7 @@ static void advance(const Frame& f, Object* held, Block block) {
     play.aim(mouthFor(stage::tangent()));
     Scene s = play.scene();
     stage::show(s, play.look().mouth);
+    smokeOut(s, play.look().way);
     stage::hide(il::call(f.inventory, "get_Equippable"));
     lean(f.camera, s.view);
 }

@@ -14,5 +14,5 @@ const Aim& aim();
 void lean(Vec3 worldMove, Vec3 turn);
 void holdFirst(bool on);
 void ownBody(bool on);
-void beforeDraw(void (*dress)());
+void beforeDraw(void (*dress)(), void (*drawn)() = nullptr);
 }

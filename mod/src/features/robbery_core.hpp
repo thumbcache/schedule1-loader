@@ -35,7 +35,7 @@ struct Scene {
     float clock = 0, idle = 0, alarm = -1, next = 0;
     int till = 0, extra = 0, taken = 0;
     int pin = 0, misses = 0, bags = 0, bag = 0;
-    bool forced = false, called = false;
+    bool forced = false, called = false, loud = false;
     std::set<uint64_t> crew, caught;
 };
 struct Hoard { int id = 0, amount = 0, day = 0; };
@@ -66,7 +66,9 @@ struct World {
 struct Report { Kind kind; Spot at; int stars; float delay; bool seen; std::set<uint64_t> crew; };
 struct Deed {
     std::function<bool(int amount, Spot at)> cash;
+    std::function<bool(int amount, uint64_t who)> pay;
     std::function<bool(int shop, Spot at)> goods;
+    bool give(int amount, Spot at, uint64_t who) const { return pay ? pay(amount, who) : cash(amount, at); }
     std::function<void(int shop, const std::string& line)> speak;
     std::function<void(const Report& report)> call;
     std::function<void(const std::string& text)> note;
@@ -90,6 +92,7 @@ bool heistOpen(const Board& board, const World& world);
 const Scene* sceneAt(const Board& board, int shop);
 const Scene* heistNow(const Board& board);
 int readyIn(const Hoard& hoard, int day);
+int hushedShop(const Board& b, Spot me, const std::vector<bool>& closed, int day);
 float holdOf(const std::string& verb, bool tools);
 
 void advance(Board& board, Memory& memory, const World& world, float dt, const Deed& deed);

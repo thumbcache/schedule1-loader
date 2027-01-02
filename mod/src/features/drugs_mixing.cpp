@@ -4,7 +4,7 @@
 #include <algorithm>
 
 namespace drugs {
-struct Context { bool on = false, loose = false, making = false; Look look; Family spare = Family::Plain; };
+struct Context { bool on = false, loose = false, making = false; Look look, spare; };
 static Context context;
 static bool ready;
 
@@ -26,10 +26,10 @@ static bool sameEffects(const std::vector<Object*>& a, const std::vector<Object*
     return a.size() == b.size() && std::all_of(a.begin(), a.end(), [&](Object* o) { return std::find(b.begin(), b.end(), o) != b.end(); });
 }
 
-static Object* known(Object* manager, int type, Object* effects, Family family) {
+static Object* known(Object* manager, int type, Object* effects, const Look& want) {
     auto wanted = il::list(effects);
     for (Object* d : il::list(il::get<Object*>(manager, "AllProducts", nullptr))) {
-        if (!il::alive(d) || lookOf(idOf(d)).family != family || il::value(il::call(d, "get_DrugType"), -1) != type) continue;
+        if (!il::alive(d) || lookOf(idOf(d)).family != want.family || (keepsLook(want.family) && lookOf(idOf(d)).art != want.art) || il::value(il::call(d, "get_DrugType"), -1) != type) continue;
         if (sameEffects(il::list(il::get<Object*>(d, "Properties", nullptr)), wanted)) return d;
     }
     return nullptr;
@@ -40,8 +40,8 @@ static KnownFn originalKnown;
 static Object* onKnown(Object* self, int type, Object* effects, Method* m) {
     Object* first = context.on && context.look.family != Family::Plain ? nullptr : originalKnown(self, type, effects, m);
     if (!context.on || (context.look.family == Family::Plain && (!first || lookOf(idOf(first)).family == Family::Plain))) return first;
-    Object* found = known(self, type, effects, context.look.family);
-    if (!found && context.spare != Family::Plain) found = known(self, type, effects, context.spare);
+    Object* found = known(self, type, effects, context.look);
+    if (!found && context.spare.family != Family::Plain) found = known(self, type, effects, context.spare);
     return found || !context.loose ? found : originalKnown(self, type, effects, m);
 }
 
@@ -51,7 +51,7 @@ static bool onOutput(Object* self, Object** out, Method* m) {
     Context before = context;
     aim(self);
     context.loose = before.loose, context.making = before.making;
-    context.spare = context.on && context.making && context.look.family == Family::Plain ? entered(il::text(il::get<Object*>(self, "ProductID", nullptr)), il::text(il::get<Object*>(self, "IngredientID", nullptr)), true).family : Family::Plain;
+    context.spare = context.on && context.making && context.look.family == Family::Plain ? entered(il::text(il::get<Object*>(self, "ProductID", nullptr)), il::text(il::get<Object*>(self, "IngredientID", nullptr)), true) : Look{};
     bool result = originalOutput(self, out, m);
     context = before;
     return result;

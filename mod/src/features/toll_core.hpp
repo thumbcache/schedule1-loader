@@ -88,7 +88,7 @@ struct Gait {
     float speed = 0, dt = 0;
     bool sprint = false, crouch = false, allowed = false;
 };
-constexpr float mostWeave = 0.42f;
+constexpr float mostWeave = 0.8f;
 float weaveOf(const Loads& loads, float time);
 class Walk {
 public:

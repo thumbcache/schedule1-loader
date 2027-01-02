@@ -8,7 +8,7 @@ struct Hit {
     float distance = 0;
     bool any = false;
 };
-enum Solid { SolidView, SolidBody, SolidAim, SolidLedge };
+enum Solid { SolidView, SolidBody, SolidAim, SolidLedge, SolidMark };
 int maskOf(Solid kind);
 Hit ray(V from, V way, float length, Solid kind);
 Hit sphere(V from, V way, float radius, float length, Solid kind);

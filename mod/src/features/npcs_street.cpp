@@ -115,7 +115,7 @@ int wantedNow(float setting) {
     if (setting < 1) return 0;
     float count = setting * busy(clockNow()) * (1 - 0.55f * wetness()) * regionShare(regionAt(watcher));
     if (curfew()) count *= 0.25f;
-    return std::clamp((int)std::lround(count), 0, 40);
+    return std::clamp((int)std::lround(count), 0, 60);
 }
 
 static Look lookFor(int region) {
@@ -140,12 +140,14 @@ static const char* greeting(uint32_t seed) {
     return lines[seed % std::size(lines)];
 }
 
-static void arriveAt(int door) {
+static Id arriveAt(int door, Id mate) {
     Spec spec;
-    spec.place = doorList[door].at, spec.look = lookFor(doorList[door].region);
+    Person* friendly = find(mate);
+    spec.place = doorList[door].at, spec.look = friendly ? friendly->spec.look : lookFor(doorList[door].region);
     Person& p = add(spec, true);
-    p.life.door = door;
+    p.life.door = door, p.life.mate = mate;
     talk(p.id, greeting(p.spec.seed));
+    return p.id;
 }
 
 static std::vector<int> opening(Vec3 around) {
@@ -171,7 +173,8 @@ static void arrive(int room) {
     std::erase_if(open, [&](int i) { return chunkOf(doorList[i].at) != quietest->first; });
     for (int left = std::min(room, 3); left > 0 && !open.empty(); left--) {
         size_t pick = size_t(roll() * open.size());
-        arriveAt(open[pick]);
+        Id first = arriveAt(open[pick], 0);
+        if (left > 1 && roll() < 0.35f) arriveAt(open[pick], first), left--;
         open.erase(open.begin() + pick);
     }
 }
@@ -201,8 +204,20 @@ void streetTick(int wanted) {
 
 void plan(Person& p, float pause) { p.life.stage = Stage::Plan, p.life.until = now + pause, p.next = p.life.until; }
 
+static bool alongside(Person& p, Vec3 at) {
+    Person* mate = find(p.life.mate);
+    if (!mate || !mate->ready || mate->over || mate->dropped || mate->life.stage != Stage::Walking || mate->life.sit || inside(*mate) || flat(spot(mate->npc.object), at) > 25) return false;
+    Street& s = p.life;
+    s.tries = 0, s.sit = false, s.bench = -1, s.enter = mate->life.enter, s.door = mate->life.door;
+    p.goal = s.enter ? mate->goal : mate->goal + Vec3{0.9f, 0, 0.5f};
+    goTo(p, p.goal);
+    s.stage = Stage::Walking, s.until = now + 180;
+    return true;
+}
+
 static void setOff(Person& p) {
     Vec3 at = spot(p.npc.object);
+    if (alongside(p, at)) return;
     Street& s = p.life;
     s.tries = 0, s.sit = false, s.bench = -1, s.enter = roll() < 0.5f;
     if (roll() < 0.22f)
@@ -307,5 +322,39 @@ void liveStreet(Person& p) {
     if (s.stage == Stage::Acting) return stopActing(p);
     if (s.stage == Stage::Sitting) return standUp(p), plan(p, 1);
     setOff(p);
+}
+
+static Person* whoIs(Object* npc) {
+    for (auto& p : everybody())
+        if (p->npc.object == npc) return p.get();
+    return nullptr;
+}
+Kind kindOf(Object* npc) {
+    Person* p = whoIs(npc);
+    return !p ? Kind::Game : p->ready && p->street && p->order == Order::Free && p->life.stage == Stage::Walking ? Kind::Passer : Kind::Busy;
+}
+bool holdUp(Object* npc, float seconds) {
+    Person* p = whoIs(npc);
+    if (!p || !p->street || p->order != Order::Free) return false;
+    halt(*p), plan(*p, seconds);
+    return true;
+}
+bool sendOff(Object* npc, Vec3 to) {
+    Person* p = whoIs(npc);
+    if (!p || !p->street || p->order != Order::Free) return false;
+    Street& s = p->life;
+    s.stage = Stage::Walking, s.enter = s.sit = false, s.bench = -1, s.tries = 0, s.until = now + 40;
+    p->goal = to, p->next = now + 0.5f;
+    return goTo(*p, to);
+}
+std::vector<Object*> wearing(Look look) {
+    std::vector<Object*> out;
+    for (auto& p : everybody())
+        if (p->ready && !p->over && p->spec.look == look && il::alive(p->npc.object)) out.push_back(p->npc.object);
+    return out;
+}
+bool doorway(Vec3 around, float least, float most, Vec3& at) {
+    int door = doorNear(around, least, most);
+    return door >= 0 && (at = doorList[door].at, true);
 }
 }

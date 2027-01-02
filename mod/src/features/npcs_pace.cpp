@@ -1,7 +1,7 @@
 #include "npcs_internal.hpp"
 
 namespace npcs {
-static constexpr int fullTown = 40;
+static constexpr int fullTown = 60;
 struct Pace {
     float quiet = 0, before = 0, began = 0, restUntil = 0;
     double sum = 0;

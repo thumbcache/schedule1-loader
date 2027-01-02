@@ -25,13 +25,14 @@ static bool keyWas, swapWas;
 static float wheel;
 static int latePasses;
 static void (*dressing)();
+static void (*checking)();
 
 Mode mode() { return s.mode; }
 const Aim& aim() { return current; }
 void lean(Vec3 move, Vec3 turn) { s.move = {move.x, move.y, move.z}, s.turn = {turn.x, turn.y, turn.z}; }
 void holdFirst(bool on) { s.heldFirst = on; }
 void ownBody(bool on) { s.ownBody = on; }
-void beforeDraw(void (*dress)()) { dressing = dress; }
+void beforeDraw(void (*dress)(), void (*drawn)()) { dressing = dress, checking = drawn; }
 
 static bool flag(Object* o, const char* name) { return il::get<bool>(o, name, false); }
 static bool down(int vk) { return vk && GetAsyncKeyState(vk) & 0x8000; }
@@ -227,6 +228,7 @@ static void onCanvas(Method* m) {
 using LoopFn = void (*)(Object*, void*, Object*, Method*);
 static LoopFn originalLoop;
 static void onLoop(Object* pipeline, void* loop, Object* request, Method* m) {
+    if (!request && checking && il::alive(s.camera.object)) checking();
     originalLoop(pipeline, loop, request, m);
     if (!request) scaleHands(1), hideHead(false);
 }

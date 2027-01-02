@@ -4,6 +4,7 @@
 #include "glass_break.hpp"
 #include "module.hpp"
 #include "places_build.hpp"
+#include "showroom.hpp"
 #include "showroom_core.hpp"
 #include <memory>
 
@@ -101,13 +102,25 @@ static bool build(int index, int day) {
     return true;
 }
 
+static void solid(Object* root, bool on) {
+    for (Object* box : il::under(root, unity("BoxCollider"))) il::call(box, "set_enabled", {&on});
+}
+
 static void show(Car& c, int level) {
     if (c.level == level) return;
     c.level = level;
     for (auto& p : c.parts) {
-        bool on = visible(p->level, level);
+        bool on = level != 9 && visible(p->level, level);
         if (il::alive(p->renderer.object)) il::call(p->renderer.object, "set_enabled", {&on});
     }
+}
+
+static std::array<bool, standCount> gone;
+void taken(int stand, bool on) {
+    if (stand < 0 || stand >= standCount || gone[(size_t)stand] == on) return;
+    gone[(size_t)stand] = on;
+    Object* root = cars_[(size_t)stand].root.object;
+    if (il::alive(root)) cars_[(size_t)stand].level = -1, solid(root, !on);
 }
 
 static void tick(const Frame& f) {
@@ -129,15 +142,16 @@ static void tick(const Frame& f) {
             clear(c);
             wait = 0.02f;
             build(i, day);
+            if (gone[(size_t)i] && il::alive(c.root.object)) solid(c.root.object, false);
             return;
         }
-        if (il::alive(c.root.object)) show(c, levelAt(std::hypot(me.x - stands[i].x, me.z - stands[i].z)));
+        if (il::alive(c.root.object)) show(c, gone[(size_t)i] ? 9 : levelAt(std::hypot(me.x - stands[i].x, me.z - stands[i].z)));
     }
 }
 
 static void leave() {
     for (auto& c : cars_) clear(c), c.day = -1;
-    wait = 0, hidden = false;
+    wait = 0, hidden = false, gone = {};
 }
 }
 

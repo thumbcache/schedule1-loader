@@ -5,11 +5,12 @@
 #include <fstream>
 
 namespace npcs {
-static std::atomic<float> count{16};
+static constexpr float countMost = 60;
+static std::atomic<float> count{32};
 static std::atomic<bool> named{true};
 static std::atomic<int> back{15};
 static const std::vector<int> waits{0, 5, 10, 15, 30, 60};
-static std::atomic<int> eased{40};
+static std::atomic<int> eased{60};
 static std::atomic<bool> dirty{false};
 static bool host, inWorld, allowed;
 static float lacking;
@@ -21,14 +22,17 @@ static std::filesystem::path optionFile() { return std::filesystem::path(gameDir
 
 static void load() {
     std::ifstream f(optionFile());
+    bool larger = false;
     for (std::string line; std::getline(f, line);)
-        if (line.rfind("named=", 0) == 0) named = line == "named=1";
+        if (line == "town=2") larger = true;
+        else if (line.rfind("named=", 0) == 0) named = line == "named=1";
         else if (line.rfind("back=", 0) == 0) back = std::clamp(std::atoi(line.c_str() + 5), 0, 60);
-        else if (line.rfind("people=", 0) == 0) count = std::clamp((float)std::atof(line.c_str() + 7), 0.f, 40.f);
+        else if (line.rfind("people=", 0) == 0) count = std::clamp((float)std::atof(line.c_str() + 7), 0.f, countMost);
+    if (!larger && count == 16) count = 32;
 }
 static void save() {
     std::ofstream f(optionFile());
-    f << "people=" << (int)count.load() << "\nnamed=" << named << "\nback=" << back << '\n';
+    f << "people=" << (int)count.load() << "\nnamed=" << named << "\nback=" << back << "\ntown=2\n";
 }
 
 bool ready() { return inWorld && host && allowed && bodiesWork() && il::singleton(il::cls("ScheduleOne.SpecialCustomers", "SpecialCustomerManager")) != nullptr; }
@@ -128,7 +132,7 @@ static void hostTick() {
         int most = bodiesWork() && paceReady() ? paceCap() : 0, out = townOut(), own = 0;
         for (auto& p : everybody()) own += p->named >= 0 && !p->dropped;
         namedTick(named && bodiesWork(), most - out);
-        streetTick(std::clamp(std::min(wanted, most) - own, 0, 40));
+        streetTick(std::clamp(std::min(wanted, most) - own, 0, std::max(0, (int)countMost - own)));
         eased = paceCap();
     }
     townTick(back);
@@ -190,7 +194,7 @@ static void tick(const Frame& f) {
 
 static void settings() {
     float before = count;
-    ui::gameSlider("People in town", count, 0, 40, count.load() < 1 ? "None" : "%.0f");
+    ui::gameSlider("People in town", count, 0, countMost, count.load() < 1 ? "None" : "%.0f");
     if (before != count) dirty = true;
     bool some = named;
     if (ui::gameTick("New people with names", some)) named = some, dirty = true;
@@ -199,7 +203,7 @@ static void settings() {
     int pick = int(std::find(waits.begin(), waits.end(), back.load()) - waits.begin());
     if (pick == (int)waits.size()) pick = 3;
     if (ui::gameDropdown("People come back after", names, pick) && pick >= 0 && pick < (int)waits.size()) back = waits[pick], dirty = true;
-    if (eased < 40 && eased < (int)count) ui::hintText("Fewer people are out right now to keep the game smooth.");
+    if (eased < (int)countMost && eased < (int)count) ui::hintText("Fewer people are out right now to keep the game smooth.");
     ui::hintText("Extra townspeople around you. Fewer come out at night, in rain and during curfew. Killed and knocked out people come back when nobody is near. The host decides.");
 }
 }

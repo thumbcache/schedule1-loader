@@ -127,17 +127,21 @@ static void homeRow(const Seen& h) {
 }
 
 static void gearRow(const Seen& h, int g, float balance) {
-    static const char* words[gears] = {"alarm", "door", "guard", "camera"};
-    bool there[gears] = {h.alarm, h.door, h.guards >= guardsMost, h.camera};
+    static const char* words[gears] = {"alarm", "door", "guard", "camera", "training"};
+    bool there[gears] = {h.alarm, h.door, h.guards >= guardsMost, h.camera, h.grade >= gradeMost}, guard = g == (int)Gear::Guard, training = g == (int)Gear::Training;
+    Site site;
+    site.grade = h.grade;
+    float price = priceOf(site, (Gear)g);
     float w = ImGui::GetContentRegionAvail().x / ui::G;
     ImVec2 p = panel(70);
     std::string name = offers[g].name;
-    if (g == (int)Gear::Guard) name += "s: " + std::to_string(h.guards) + " of " + std::to_string(guardsMost);
+    if (guard) name += "s: " + std::to_string(h.guards) + " of " + std::to_string(guardsMost);
+    if (training) name += ": " + std::to_string(h.grade) + " of " + std::to_string(gradeMost);
     line(p, 12, 17, name, 14);
-    line(p, 12, 42, ui::fit(offers[g].about, 11, (w - 24) * ui::G), 11, faint);
+    line(p, 12, 42, ui::fit(guard ? aboutGuards(h.grade) : training ? aboutTraining(h.grade) : offers[g].about, 11, (w - 24) * ui::G), 11, faint);
     if (g == (int)Gear::Guard && h.guards && confirmed("fire", "fire" + h.code, "Let one go", {p.x + (w - 188) * ui::G, p.y + 4 * ui::G}, 92, false)) ask("fire " + h.code);
-    if (there[g]) ui::hudText(ImGui::GetWindowDrawList(), {p.x + (w - 12) * ui::G, p.y + 17 * ui::G}, g == (int)Gear::Guard ? "Full" : "Installed", 12, good, 1);
-    else if (confirmed(words[g], words[g] + h.code, ui::money(offers[g].price), {p.x + (w - 92) * ui::G, p.y + 4 * ui::G}, 80, true, balance >= offers[g].price && h.doors > 0)) ask(std::string("buy ") + words[g] + " " + h.code);
+    if (there[g]) ui::hudText(ImGui::GetWindowDrawList(), {p.x + (w - 12) * ui::G, p.y + 17 * ui::G}, guard ? "Full" : training ? "Highest" : "Installed", 12, good, 1);
+    else if (confirmed(words[g], words[g] + h.code, ui::money(price), {p.x + (w - 92) * ui::G, p.y + 4 * ui::G}, 80, true, balance >= price && h.doors > 0)) ask(std::string("buy ") + words[g] + " " + h.code);
     if (g == (int)Gear::Guard && h.down) line(p, 12, 58, std::to_string(h.down) + " hurt, back tomorrow", 11, red);
     after(p, 70);
 }
@@ -163,7 +167,7 @@ static void homePage(const Seen& h, const View& v) {
     line(p, 12, 55, "Product on racks: " + ui::money(h.stock), 11, faint);
     if (press("back", "All places", {p.x + (w - 92) * ui::G, p.y + 8 * ui::G}, 82, false)) chosen.clear();
     after(p, 72);
-    for (int g = 0; g < gears; g++) gearRow(h, g, v.balance);
+    for (Gear g : {Gear::Alarm, Gear::Door, Gear::Guard, Gear::Training, Gear::Camera}) gearRow(h, (int)g, v.balance);
     p = panel(48);
     line(p, 12, 24, h.safehouse ? "This is a safehouse" : "Use as a safehouse", 14);
     if (press("house", h.safehouse ? "Undo" : "Use", {p.x + (w - 80) * ui::G, p.y + 9 * ui::G}, 70, !h.safehouse)) ask("house " + h.code);
@@ -294,7 +298,7 @@ static View example(const std::string& way) {
     View v;
     v.ready = v.host = true, v.balance = 18400, v.crew = "East Side", v.colour = 5, v.held = 6, v.robbed = 1, v.members = {"Friend one", "Friend two"};
     Site barn{"barn", true, true, true, true, 2, 1}, docks{"dockswarehouse", false, false, false, false, 0, 0};
-    v.homes = {{"barn", "Barn", odds(barn), "", true, true, true, true, 2, 1, 2, 12650, 12}, {"dockswarehouse", "Docks Warehouse", odds(docks), "", false, false, false, false, 0, 0, 2, 4100, 220}};
+    v.homes = {{"barn", "Barn", odds(barn), "", true, true, true, true, 2, 1, 2, 12650, 12, 2}, {"dockswarehouse", "Docks Warehouse", odds(docks), "", false, false, false, false, 0, 0, 2, 4100, 220}};
     State s;
     s.held = 6, s.streak = 3;
     v.trophies = trophies(s);

@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace party {
-inline constexpr int modVersion = 170;
+inline constexpr int modVersion = 210;
 inline constexpr int olderMod = 1;
 
 enum class Stage { Idle, Connecting, Waiting, Prologue, HostLoading, SigningIn, Loading, Joined, Failed };
@@ -81,4 +81,6 @@ int openLimit(int wanted, int members, bool everyoneHasMod);
 const char* logName(Stage stage);
 const char* logName(Why why);
 std::string withoutIds(const std::string& text);
+std::string plainStep(const std::string& text);
+std::string stepOf(const std::string& line);
 }

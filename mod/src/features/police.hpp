@@ -5,7 +5,7 @@
 #include <memory>
 
 namespace crime {
-struct Options { std::atomic<bool> enabled{true}, roadblocks{true}, bounties{true}, plain{true}; std::atomic<int> key{'L'}; };
+struct Options { std::atomic<bool> enabled{true}, roadblocks{true}, bounties{true}, plain{true}, swat{true}, heli{true}; std::atomic<int> key{'L'}; };
 extern Options options;
 
 struct Suspect {

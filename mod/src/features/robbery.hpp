@@ -41,24 +41,34 @@ struct View {
 };
 
 struct Flags { bool tills = true, breaks = true, heists = true, cars = true, homes = true; };
-struct Sight { Person me; std::vector<bool> clerk, closed; int aim = -1; bool tools = false; int kit = 0; };
+struct Sight { Person me; std::vector<bool> clerk, closed; int aim = -1; bool tools = false; int kit = 0; bool toolInHand = false; };
 
 Spot spot(Vec3 v);
 uint64_t codeOf(Object* player);
 bool aimedAt(const Frame& f, Vec3 body, float wide, bool walls);
 Sight look(const Frame& f, const Board& board, const Flags& flags, int day);
 std::vector<Person> everyone();
+void burstDoors(const Board& b);
 void holdDoors(const Board& board, bool host);
 void quietDoor(bool busy);
+void quietShop(int shop);
 Object* doorOf(int shop);
 void hands(int shop, bool up);
 void speak(int shop, const std::string& line);
 bool putCash(const Frame& f, int amount, Spot at);
+bool pocket(int amount);
 bool putGoods(int shop, Spot at, int dice);
 void clearWorld();
 void listen(const Board& board, float dt);
-enum class Noise { Thud, Rattle, Scratch, Turn, Cloth };
+enum class Noise { Thud, Rattle, Scratch, Turn, Cloth, Drawer, Notes, Coins, Dig, Drop, Pour, Single, Lid, Set, Latch, Slide, Shake };
 void noise(Noise kind, Spot at, float loud);
+void grinder(float spin, float contact, Spot at, float dt);
+bool safeFull(int key);
+bool barInBag();
+struct Drawer { bool open = false; float left = 1; };
+Drawer drawerOf(int shop, int key);
+float dialNow();
+extern std::atomic<bool> nativePrompt;
 void quiet();
 
 struct Said { std::string text; int shop = -1; };
@@ -83,6 +93,8 @@ bool usedToday(int key);
 bool shopClosed(int shop);
 void optionRows();
 bool insideForced(int room);
+bool breakingInto(int room);
+bool quietly();
 void send(const std::string& line);
 void close();
 

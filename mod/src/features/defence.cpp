@@ -342,7 +342,7 @@ static void banner(const Frame& f) {
 static Seen seen(const Home& h) {
     const Site* known = siteOf(state, h.code);
     const Site s = known ? *known : Site{};
-    return {h.code, h.name, odds(s), "", s.alarm, s.door, s.camera, s.safehouse, s.guards, s.down, h.doors, h.stock, h.away};
+    return {h.code, h.name, odds(s), "", s.alarm, s.door, s.camera, s.safehouse, s.guards, s.down, h.doors, h.stock, h.away, s.grade};
 }
 
 static void publish() {
@@ -387,8 +387,10 @@ static void tick(const Frame& f) {
     obey();
     if (host && loaded) hostStep(f, dt);
     if (!host) hear();
+    riflesTick(dt);
     if (!known) return;
     if (host) guardsTick(state, dt);
+    calmTick(host, dt);
     gearTick(state, dt);
     safehouse::tick(state, here);
     tell();
@@ -400,7 +402,7 @@ static void tick(const Frame& f) {
 static void leave() {
     loaded = known = false;
     state = {};
-    worldLeave(), phoneLeave(), appLeave(), cameraLeave(), removeGear(), safehouse::leave(), crew::clear();
+    calmClear(), riflesLeave(), worldLeave(), phoneLeave(), appLeave(), cameraLeave(), removeGear(), safehouse::leave(), crew::clear();
     setRaid({});
     std::lock_guard g(lock);
     wanted.clear();

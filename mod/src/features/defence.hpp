@@ -46,7 +46,11 @@ struct RaidSeen { heist::Phase phase = heist::Phase::None; bool on = false, comi
 void setRaid(const RaidSeen& seen);
 void raidDraw();
 std::vector<std::string> guardsDown();
+void riflesTick(float dt);
+void riflesLeave();
 void guardsTick(const State& s, float dt);
+void calmTick(bool host, float dt);
+void calmClear();
 void gearTick(const State& s, float dt);
 void removeGear();
 
@@ -55,7 +59,7 @@ void mapMark(const Vec3* at, const std::string& name);
 void notice(const std::string& title, const std::string& line);
 void phoneLeave();
 
-struct Seen { std::string code, name, odds, about; bool alarm = false, door = false, camera = false, safehouse = false; int guards = 0, down = 0, doors = 0; float stock = 0, away = 0; };
+struct Seen { std::string code, name, odds, about; bool alarm = false, door = false, camera = false, safehouse = false; int guards = 0, down = 0, doors = 0; float stock = 0, away = 0; int grade = 1; };
 struct View {
     std::vector<Seen> homes;
     std::vector<Trophy> trophies;

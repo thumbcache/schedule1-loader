@@ -1,4 +1,7 @@
+#include "market.hpp"
 #include "loot_world.hpp"
+#include "cardoors.hpp"
+#include "cartheft.hpp"
 #include "frame.hpp"
 #include "breakin.hpp"
 #include "camera_cast.hpp"
@@ -9,7 +12,7 @@
 #include <random>
 
 namespace robbery::loot {
-struct Car { il::Held vehicle; int key = 0; std::string name; };
+struct Car { il::Held vehicle; int key = 0; std::string name; bool spawned = false; };
 struct Door { il::Held door, building; };
 struct Street {
     std::vector<Car> cars;
@@ -32,17 +35,36 @@ static std::vector<Object*> vehicles() {
     return il::list(m ? il::get<Object*>(m, "AllVehicles", nullptr) : nullptr);
 }
 
+static int parkedAs(Object* v) {
+    Spot here = spot(at(v));
+    for (int i = 0; i < (int)props.size(); i++)
+        if (within(here, props[i].at, 1.6f) && !carBy(propKeys + i)) return propKeys + i;
+    return carKey("car " + std::to_string(il::value(il::call(v, "get_ObjectId"), -1)));
+}
+
 static void listCars() {
     if (street.listed && GetTickCount() - street.listed < 5000) return;
     street.listed = GetTickCount();
-    for (auto& c : street.cars) c.vehicle.set(nullptr);
-    street.cars.clear();
+    std::erase_if(street.cars, [](Car& c) {
+        bool gone = !il::alive(c.vehicle.object);
+        if (gone) c.vehicle.set(nullptr);
+        return gone;
+    });
     for (Object* v : vehicles()) {
+        if (!il::alive(v) || std::any_of(street.cars.begin(), street.cars.end(), [&](Car& c) { return c.vehicle.object == v; })) continue;
         Object* t = transformOf(v);
         Object* up = t ? il::call(t, "get_parent") : nullptr;
         std::string own = nameOf(v), group = nameOf(up);
-        if (!up || own.find("(Clone)") != std::string::npos || own.find("Police") != std::string::npos) continue;
-        if (group == "Delivery Vehicles" || group == "Decorative Vehicles" || group == "@Cartel") continue;
+        if (own.find("Police") != std::string::npos) continue;
+        if (own.find("(Clone)") != std::string::npos || group == "Decorative Vehicles") {
+            if (il::value(il::call(v, "get_ObjectId"), -1) < 0) continue;
+            int key = parkedAs(v);
+            Car& c = street.cars.emplace_back();
+            c.vehicle.set(v), c.key = key, c.spawned = true, c.name = key < propKeys + (int)props.size() ? props[key - propKeys].name : "Car";
+            continue;
+        }
+        if (!up) continue;
+        if (group == "Delivery Vehicles" || group == "@Cartel") continue;
         Car& c = street.cars.emplace_back();
         c.vehicle.set(v), c.key = carKey(group + "/" + own), c.name = group + "'s car";
     }
@@ -90,15 +112,18 @@ std::vector<Place> places(const std::vector<Person>& people) {
         Object* v = c.vehicle.object;
         if (!il::alive(v)) continue;
         Spot p = spot(at(v));
-        if (!beside(people, p, 14) || il::get<bool>(v, "<IsPlayerOwned>k__BackingField", true) || !il::get<bool>(v, "<IsVisible>k__BackingField", false)) continue;
+        if (!beside(people, p, 14) || !il::get<bool>(v, "<IsVisible>k__BackingField", false)) continue;
+        bool owned = il::get<bool>(v, "<IsPlayerOwned>k__BackingField", true), seated = owned && il::value(il::call(v, "get_CurrentPlayerOccupancy"), 0) > 0 && market::hotCar(v);
+        if (owned && !seated) continue;
         Object* driver = driverOf(v);
+        if (driver && c.spawned) continue;
         if (il::alive(driver) && il::isA(driver, il::cls("ScheduleOne.Police", "PoliceOfficer"))) continue;
-        if (!driver && il::value(il::call(v, "get_IsOccupied"), false)) continue;
+        if (!driver && !seated && il::value(il::call(v, "get_IsOccupied"), false)) continue;
         Place& place = out.emplace_back(Place{Target::Car, c.key, p, c.name});
-        place.driver = driver != nullptr, place.slow = std::fabs(il::value(il::call(v, "get_Speed_Kmh"), 0.f)) < 12, place.open = broken(v, p);
+        place.seated = seated, place.driver = driver != nullptr, place.slow = std::fabs(il::value(il::call(v, "get_Speed_Kmh"), 0.f)) < 12, place.open = seated || broken(v, p);
     }
     for (int i = 0; i < (int)props.size(); i++) {
-        if (!beside(people, props[i].at, 5)) continue;
+        if (!beside(people, props[i].at, 5) || carBy(propKeys + i)) continue;
         Place& place = out.emplace_back(Place{Target::Car, propKeys + i, props[i].at, props[i].name});
         place.open = broken(nullptr, props[i].at);
     }
@@ -114,6 +139,16 @@ std::vector<Place> places(const std::vector<Person>& people) {
 void feel(Place& car, camera::V eye, camera::V way) {
     using camera::V;
     car.touch = 0;
+    if (car.seated) {
+        Object* v = carBy(car.key);
+        V glove;
+        if (!v || !il::value(il::call(v, "get_LocalPlayerIsInVehicle"), false) || !cardoor::gloveAt(v, glove)) return;
+        V to = glove - eye;
+        float away = use::length(to);
+        if (away > 1.5f || away < 0.05f || use::dot(to, way) < 0.93f * away) return;
+        car.touch = touch::AtDoor, car.hand = {glove.x, glove.y, glove.z};
+        return;
+    }
     V middle;
     use::Q turn;
     touch::Box box;
@@ -135,19 +170,29 @@ void feel(Place& car, camera::V eye, camera::V way) {
     touch::Found found = touch::car(local(from), local(way), box);
     if (!found.part) return;
     V at = middle + world(found.at), out = world(found.out);
+    car.side = found.part == touch::AtDoor ? found.out.x < 0 ? -1 : 1 : 0;
     car.touch = found.part, car.hand = {at.x, at.y, at.z}, car.out = {out.x, out.y, out.z};
 }
 
-void lid(int key, bool up) {
-    static il::Held shown;
-    Object* v = up ? carBy(key) : nullptr;
-    Object* trunk = v ? il::get<Object*>(v, "Trunk", nullptr) : nullptr;
-    if (!il::alive(trunk)) trunk = nullptr;
-    if (shown.object == trunk) return;
-    if (il::alive(shown.object)) il::call(shown.object, "ResetOverride"), il::call(shown.object, "Close");
-    shown.set(trunk);
-    bool yes = true;
-    if (trunk) il::call(trunk, "OverrideState", {&yes}), logf("loot: trunk lid opens");
+static std::map<int, int>& sides = *new std::map<int, int>;
+void face(int key, int side) {
+    if (auto it = sides.find(key); it != sides.end()) it->second = side;
+}
+
+void doors(const Ledger& l, Spot me) {
+    for (auto& s : l.running) {
+        Object* v = s.kind == Target::Car && !s.away ? carBy(s.key) : nullptr;
+        if (!v || !within(s.at, me, 30)) continue;
+        if (s.left & Shut || il::value(il::call(v, "get_CurrentPlayerOccupancy"), 0) > 0) continue;
+        auto [it, fresh] = sides.try_emplace(s.key, cardoor::driver);
+        if (fresh) cartheft::forced(v);
+        cardoor::open(v, -it->second, false), cardoor::open(v, it->second, true);
+    }
+    for (auto it = sides.begin(); it != sides.end();) {
+        if (const Search* s = running(l, Target::Car, it->first); s && !(s->left & Shut)) { ++it; continue; }
+        if (Object* v = carBy(it->first)) cardoor::open(v, it->second, false);
+        it = sides.erase(it);
+    }
 }
 
 bool witnessed(Spot p) {
@@ -235,19 +280,24 @@ bool takeKeys(int car) {
 
 bool crouched(const Frame& f) { return il::alive(f.move) && il::get<bool>(f.move, "<IsCrouched>k__BackingField", false); }
 
+static void knocking(Object* door, bool on) {
+    Object* use = il::get<Object*>(door, "IntObj", nullptr);
+    for (Object* c : il::under(il::alive(use) ? il::call(use, "get_gameObject") : nullptr, il::cls("UnityEngine", "Collider")))
+        if (il::alive(c)) il::call(c, "set_enabled", {&on});
+}
+
 static void release() {
-    if (il::alive(street.shut.object)) il::write(street.shut.object, "CanKnock", street.could);
+    if (il::alive(street.shut.object)) il::write(street.shut.object, "CanKnock", street.could), knocking(street.shut.object, true);
     street.shut.set(nullptr);
 }
 
-void holdDoor(const Offer& offer) {
-    bool busy = offer.verb == "pick" || offer.verb == "kick" || offer.verb == "unlatch" || offer.verb == "search";
-    Object* door = busy && offer.key >= 0 && offer.key < (int)street.doors.size() ? street.doors[offer.key].door.object : nullptr;
+void holdDoor(int home) {
+    Object* door = home >= 0 && home < (int)street.doors.size() ? street.doors[home].door.object : nullptr;
     if (door == street.shut.object) return;
     release();
     if (!il::alive(door)) return;
     street.could = il::get<bool>(door, "CanKnock", true);
-    il::write(door, "CanKnock", false);
+    il::write(door, "CanKnock", false), knocking(door, false);
     street.shut.set(door);
 }
 

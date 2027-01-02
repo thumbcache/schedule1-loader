@@ -1,4 +1,5 @@
 #include "drugs.hpp"
+#include "farm.hpp"
 #include "il2cpp.hpp"
 #include "weapons.hpp"
 #include <algorithm>
@@ -79,6 +80,41 @@ Object* grow(const std::string& id) {
     for (auto& s : strains())
         if (id == s.id) return definitionOf(s, true);
     return nullptr;
+}
+
+Object* farmed(int crop) {
+    struct Product { const char *id, *name; std::vector<const char*> effects; unsigned first, second; };
+    static const std::vector<Product> all = {
+        {"leet_coke_pink_farm", "Snowleaf Pink", {"energizing", "calming"}, 0xF2A6C4, 0xFFE3EE},
+        {"leet_heroin_tar_farm", "Nightbell Tar", {"sedating", "calming"}, 0x1B1410, 0x3A2A20},
+        {"leet_ket_snow_farm", "Mistroot Ketamine", {"sedating", "foggy"}, 0xF2F5F7, 0xD5E2E8},
+        {"leet_dmt_amber_farm", "Suncap DMT", {"thoughtprovoking", "foggy"}, 0xD98A2B, 0xF3C77A},
+    };
+    if (crop < 0 || crop >= (int)all.size()) return nullptr;
+    const Product& p = all[crop];
+    if (Object* found = weapons::findDefinition(p.id)) return found;
+    Object* manager = il::singleton(il::cls("ScheduleOne.Product", "ProductManager"));
+    Strain like{p.id, p.name, false, false, false, p.effects, p.first, p.second, 0};
+    Object* effects = manager ? effectsOf(manager, like) : nullptr;
+    if (!effects) return nullptr;
+    bool shroom = crop == 3;
+    Object* look = nullptr;
+    if (shroom) look = appearance(like);
+    else {
+        struct Paint { unsigned char r, g, b, a; };
+        auto paint = [](unsigned rgb) { return Paint{(unsigned char)(rgb >> 16), (unsigned char)(rgb >> 8), (unsigned char)rgb, 255}; };
+        Paint first = paint(p.first), second = paint(p.second);
+        bool ok = false;
+        look = il::create(il::cls("ScheduleOne.Product", "CocaineAppearanceSettings"));
+        il::call(look, ".ctor", {&first, &second}, nullptr, &ok);
+        if (!ok) look = nullptr;
+    }
+    if (!look) return nullptr;
+    int type = shroom ? 4 : 2;
+    il::call(manager, shroom ? "CreateShroom_Server" : "CreateCocaine_Server", {il::str(p.name), il::str(p.id), &type, effects, look});
+    Object* made = weapons::findDefinition(p.id);
+    logf("drugs: farm product %s %s", p.id, made ? "ok" : "failed");
+    return made;
 }
 
 using HarvestFn = Object* (*)(Object*, int, Method*);

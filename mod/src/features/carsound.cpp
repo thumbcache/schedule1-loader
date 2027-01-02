@@ -1,7 +1,10 @@
+#include "exhaust.hpp"
+#include "carsound.hpp"
 #include "carsound_core.hpp"
 #include "cars.hpp"
 #include "garage.hpp"
 #include "module.hpp"
+#include "revs.hpp"
 #include "style.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,14 +16,15 @@
 #include <sstream>
 
 namespace carsound {
-static constexpr int most = 4, popCount = 7;
+static constexpr int most = 4, bangCount = 8, crackCount = 10, bangVoices = 6;
 static constexpr float reach = 75;
-enum Voice { EngineLow, EngineHigh, CoastLow, CoastHigh, Wind, Starter, Squeal, Scrub, Road, Wet, Bang, Release, Voices };
+enum Voice { EngineLow, EngineHigh, CoastLow, CoastHigh, Wind, Starter, Squeal, Howl, Scrub, Road, Wet, Coal, Spool, Release, Bang, Voices = Bang + bangVoices };
 
 static std::atomic<bool> on{true}, dirty{false};
-static std::atomic<float> loudness{1};
+static std::atomic<float> loudness{1}, tyreLoud{1};
 
 struct Clip { std::string file; il::Held held; };
+struct Touch { Vec3 point, normal, forward, sideways; float force = 0, forwardSlip = 0, sidewaysSlip = 0; };
 struct Speaker { il::Held held; int clip = -1; bool playing = false; };
 struct Car {
     il::Held vehicle;
@@ -29,6 +33,7 @@ struct Car {
     State state;
     const Engine* engine = nullptr;
     float last = 0, push = 0, slide = 0, top = 120;
+    int gripless = 0, turn = 0, lastPop = -1;
     Vec3 at{};
 };
 static auto& loops = *new std::vector<Loop>;
@@ -46,9 +51,10 @@ static void load() {
     for (std::string line; std::getline(f, line);) {
         if (line.rfind("on=", 0) == 0) on = line != "on=0";
         if (line.rfind("loud=", 0) == 0) loudness = std::clamp((float)std::atof(line.c_str() + 5), 0.1f, 1.5f);
+        if (line.rfind("tyres=", 0) == 0) tyreLoud = std::clamp((float)std::atof(line.c_str() + 6), 0.f, 1.5f);
     }
 }
-static void save() { std::ofstream(file()) << "on=" << on << "\nloud=" << loudness << '\n'; }
+static void save() { std::ofstream(file()) << "on=" << on << "\nloud=" << loudness << "\ntyres=" << tyreLoud << '\n'; }
 
 static Object* clipOf(const std::string& name) {
     static auto construct = (Object * (*)()) il::engine("UnityEngine.AudioClip::Construct_Internal");
@@ -91,8 +97,9 @@ static bool warm() {
         auto add = [](const std::string& name) { clips.push_back(std::make_unique<Clip>()), clips.back()->file = name; };
         for (auto& l : loops) add(l.file);
         for (auto& l : loops) add(l.file + "c");
-        for (int i = 0; i < popCount; i++) add("pop_" + std::to_string(i));
-        for (const char* name : {"release", "start", "wind", "squeal", "scrub", "road", "wet"}) add(name);
+        for (int i = 0; i < bangCount; i++) add("bang_" + std::to_string(i));
+        for (int i = 0; i < crackCount; i++) add("crack_" + std::to_string(i));
+        for (const char* name : {"release", "start", "wind", "squeal", "howl", "scrub", "road", "wet", "coal", "spool"}) add(name);
         failed = loops.empty();
         if (failed) logf("car sounds: no recordings found");
         return false;
@@ -196,8 +203,12 @@ static void run(Car& c, Voice voice, int which, float loud, float pitch, bool ow
 }
 
 static void once(Car& c, const Shot& shot, bool own) {
-    Voice voice = shot.start ? Starter : shot.release ? Release : Bang;
-    int which = shot.start ? clip("start") : shot.release ? clip("release") : clip("pop_" + std::to_string((c.state.seed >> 11) % popCount));
+    bool pop = !shot.start && !shot.release;
+    Voice voice = shot.start ? Starter : shot.release ? Release : (Voice)(Bang + c.turn++ % bangVoices);
+    int of = shot.bang ? bangCount : crackCount, pick = (int)((c.state.seed >> 11) % of);
+    if (pop && pick == c.lastPop) pick = (pick + 1) % of;
+    if (pop) c.lastPop = pick;
+    int which = shot.start ? clip("start") : shot.release ? clip("release") : clip((shot.bang ? "bang_" : "crack_") + std::to_string(pick));
     Speaker& s = c.speakers[voice];
     Object* v = which < 0 ? nullptr : speaker(s, which, false, own);
     if (!v) return;
@@ -206,6 +217,16 @@ static void once(Car& c, const Shot& shot, bool own) {
     il::call(v, "SetClip", {clips[which]->held.object});
     il::call(v, "set_VolumeMultiplier", {&loud}), il::call(v, "set_PitchMultiplier", {&pitch});
     il::call(v, "Play"), s.clip = which;
+}
+
+static void burn(Object* vehicle, float much) {
+    int count = 0;
+    for (Object* w : il::array(il::get<Object*>(vehicle, "_driveWheels", nullptr))) {
+        if (!il::alive(w) || count >= 4) continue;
+        Touch hit = il::get<Touch>(w, "wheelData", Touch{});
+        Vec3 at = hit.force > 0 ? hit.point : cars::position(cars::transformOf(w));
+        exhaust::rubber(vehicle, count++, at.x, at.y + 0.06f, at.z, much);
+    }
 }
 
 static void drive(Car& c, Object* mine, float dt) {
@@ -219,9 +240,21 @@ static void drive(Car& c, Object* mine, float dt) {
     c.last = in.speed, c.push += (std::clamp(gain, -40.f, 40.f) - c.push) * std::min(1.f, dt * 5);
     float foot = std::fabs(il::value(il::call(v, "get_currentThrottle"), 0.f));
     in.throttle = own ? foot : std::max(foot, std::clamp(0.15f + c.push / 14, 0.f, 1.f) * (std::fabs(in.speed) > 2 ? 1.f : 0.f));
+    if (own) in.free = revs::held(v), in.throttle = in.free ? revs::foot(v) : foot;
     garage::Car work = garage::carOf(v);
-    in.map = (Map)std::clamp(work.at(garage::Work::Ecu), 0, 3), in.stage = work.at(garage::Work::Engine);
-    for (auto& shot : step(c.state, *c.engine, in)) once(c, shot, own);
+    in.map = (Map)std::clamp(work.at(garage::Work::Ecu), 0, (int)Map::Count - 1), in.brake = il::value(il::call(v, "get_HandbrakeApplied"), false) || in.free, in.stage = work.at(garage::Work::Engine);
+    for (auto& shot : step(c.state, *c.engine, in)) {
+        once(c, shot, own);
+        if (shot.flame > 0) exhaust::flame(v, shot.flame);
+    }
+    if (in.map == Map::Smoke) exhaust::soot(v, c.state.soot);
+    else exhaust::haze(v, c.state.haze);
+    if (own) revs::turning(v, c.state.rpm / c.engine->redline);
+    float rubber = own ? revs::rubber(v) : std::clamp((c.push - 13) / 20, 0.f, 0.5f) * (std::fabs(in.speed) > 1 && std::fabs(in.speed) < 30 ? 1.f : 0.f);
+    if (rubber > 0.02f) burn(v, rubber * (1 - 0.8f * std::min(1.f, rain * 2.5f)));
+    Extra x = extraOf(c.state, *c.engine, in.map, in.stage);
+    run(c, Coal, clip("coal"), x.coal, x.coalPitch, own);
+    run(c, Spool, clip("spool"), x.spool, x.spoolPitch, own);
 
     Mix m = mixOf(loops, c.state, *c.engine);
     int even = m.low >= 0 && m.low % 2 == 0 ? m.low : m.high, odd = even == m.low ? m.high : m.low;
@@ -239,14 +272,53 @@ static void drive(Car& c, Object* mine, float dt) {
     float slide = 0;
     for (Object* w : wheelsOf(v)) {
         if (!il::get<bool>(w, "<IsDrifting>k__BackingField", false)) continue;
-        sliding++, slide = std::max(slide, il::get<float>(w, "<DriftIntensity>k__BackingField", 0.f));
+        Touch hit = il::get<Touch>(w, "wheelData", Touch{});
+        float slip = hit.force > 0 ? slipOf(hit.sidewaysSlip, hit.forwardSlip) : 0.7f * std::clamp(il::get<float>(w, "<DriftIntensity>k__BackingField", 0.f), 0.f, 1.f);
+        sliding += slip > 0, slide = std::max(slide, slip);
     }
-    c.slide += ((sliding ? 1.f : 0.f) - c.slide) * std::min(1.f, dt * (sliding ? 14 : 7));
-    Tyres t = tyresOf(in.speed, slide, sliding, rain);
-    run(c, Squeal, clip("squeal"), t.squeal * c.slide, t.squealPitch, own);
-    run(c, Scrub, clip("scrub"), t.scrub * c.slide, 0.9f + 0.2f * slide, own);
+    c.slide += (slide - c.slide) * std::min(1.f, dt * (slide > c.slide ? 9 : 5));
+    c.gripless = sliding ? sliding : c.slide > 0.02f ? std::max(1, c.gripless) : 0;
+    Tyres t = tyresOf(in.speed, c.slide, c.gripless, rain);
+    for (float* v : {&t.squeal, &t.howl, &t.scrub}) *v *= tyreLoud * (own ? 1.f : 0.6f);
+    run(c, Squeal, clip("squeal"), t.squeal, t.squealPitch, own);
+    run(c, Howl, clip("howl"), t.howl, t.howlPitch, own);
+    run(c, Scrub, clip("scrub"), t.scrub, 0.85f + 0.2f * c.slide, own);
     run(c, Road, clip("road"), t.road, t.roadPitch, own);
     run(c, Wet, clip("wet"), t.wet, t.wetPitch, own);
+}
+
+struct Act { std::unique_ptr<Car> car; float foot = 0, left = 0; };
+static auto& acts = *new std::map<Object*, Act>;
+void perform(Object* root, const std::string& code, float foot) {
+    if (!on || loaded == 0 || loaded < clips.size()) return;
+    if (!acts.count(root) && acts.size() >= 2) return;
+    Act& a = acts[root];
+    if (!a.car) {
+        a.car = std::make_unique<Car>();
+        a.car->vehicle.set(root), a.car->engine = &engineOf(code), a.car->state.seed = (unsigned)(acts.size() * 7919 + code.size() * 31 + 13);
+    }
+    a.foot = foot, a.left = 0.5f;
+}
+
+static void playActs(float dt) {
+    std::erase_if(acts, [&](auto& one) {
+        Act& a = one.second;
+        bool gone = !il::alive(one.first) || ((a.left -= dt) < -2.5f && a.car->state.rpm <= 0) || a.left < -6;
+        if (gone) silence(*a.car);
+        return gone;
+    });
+    for (auto& [root, a] : acts) {
+        Car& c = *a.car;
+        c.at = cars::position(cars::transformOf(root)), c.at.y += 0.4f;
+        Input in;
+        in.dt = dt, in.running = a.left > 0, in.throttle = a.left > 0 ? a.foot : 0, in.free = in.brake = true, in.map = Map::Bangs, in.stage = 2;
+        for (auto& shot : step(c.state, *c.engine, in)) once(c, shot, false);
+        Mix m = mixOf(loops, c.state, *c.engine);
+        int even = m.low >= 0 && m.low % 2 == 0 ? m.low : m.high, odd = even == m.low ? m.high : m.low;
+        bool lowEven = even == m.low;
+        run(c, EngineLow, even, lowEven ? m.lowLoud : m.highLoud, lowEven ? m.lowPitch : m.highPitch, false);
+        run(c, EngineHigh, odd, lowEven ? m.highLoud : m.lowLoud, lowEven ? m.highPitch : m.lowPitch, false);
+    }
 }
 
 static void readRain() {
@@ -256,6 +328,8 @@ static void readRain() {
 }
 
 static void drop() {
+    for (auto& [root, a] : acts) silence(*a.car);
+    acts.clear();
     for (auto& [v, c] : cars_) silence(*c);
     cars_.clear();
 }
@@ -286,8 +360,9 @@ static void leave() { drop(), weather.set(nullptr), rain = 0; }
 
 static void tick(const Frame& f) {
     if (dirty.exchange(false)) save();
-    if (!on || !il::alive(f.player)) return void(cars_.empty() ? void() : drop());
+    if (!on || !il::alive(f.player)) return void(cars_.empty() && acts.empty() ? void() : drop());
     if (!warm()) return;
+    if (!f.paused) playActs(f.dt);
     Object* mine = f.move ? il::get<Object*>(f.move, "<CurrentVehicle>k__BackingField", nullptr) : nullptr;
     if (!il::alive(mine)) mine = nullptr;
     if ((look -= f.dt) <= 0 || (mine && !cars_.count(mine))) look = 0.4f, readRain(), choose(f, mine);
@@ -303,9 +378,12 @@ float shifting(Object* vehicle) {
 static void settings() {
     bool now = on;
     if (ui::gameTick("Recorded car sounds", now)) on = now, dirty = true;
-    ui::hintText("Real engines, tyres and exhausts. Every car has its own. Marco sells ECU maps with pops and bangs.");
+    ui::hintText("Real engines, tyres and exhausts. Every car has its own. Marco sells ECU maps: crackle, flames and bangs, launch control on the handbrake, or a smoke map.");
+    ui::hintText("Hold the brake and press the accelerator to rev without moving. Let go of the brake to launch.");
     float before = loudness;
     if (on && ui::gameSlider("Car sound volume", loudness, 0.1f, 1.5f, "%.1f"); loudness != before) dirty = true;
+    float tyres = tyreLoud;
+    if (on && ui::gameSlider("Tyre screech volume", tyreLoud, 0, 1.5f, "%.1f"); tyreLoud != tyres) dirty = true;
 }
 }
 

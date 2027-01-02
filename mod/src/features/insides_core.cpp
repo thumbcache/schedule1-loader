@@ -1,6 +1,7 @@
 #include "insides_core.hpp"
 #include "touch_core.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <sstream>
 
@@ -28,6 +29,28 @@ std::vector<Inside>& rooms() {
     return all;
 }
 
+int behind(robbery::Spot pane, robbery::Spot normal, bool listed) {
+    for (int i = 0; i < (int)rooms().size(); i++) {
+        const Inside& r = rooms()[i];
+        auto within = [&](float far_) {
+            places::Spot p = places::toLocal(r.place, {pane.x + normal.x * far_, pane.y + normal.y * far_, pane.z + normal.z * far_});
+            return std::fabs(p.x - r.span.at.x) < r.span.size.x / 2 && std::fabs(p.y - r.span.at.y) < r.span.size.y / 2 && std::fabs(p.z - r.span.at.z) < r.span.size.z / 2;
+        };
+        for (float side : {1.f, -1.f})
+            if (!within(side * 0.55f) && (within(-side * 0.3f) || within(-side * 0.55f))) return i;
+    }
+    for (int i = 0; listed && i < (int)rooms().size(); i++) {
+        const Inside& r = rooms()[i];
+        places::Spot p = places::toLocal(r.place, {pane.x, pane.y, pane.z});
+        if (std::fabs(p.x - r.span.at.x) < r.span.size.x / 2 && std::fabs(p.y - r.span.at.y) < r.span.size.y / 2 && std::fabs(p.z - r.span.at.z) < r.span.size.z / 2) return i;
+    }
+    return -1;
+}
+
+bool hides(const Inside& r, const std::string& above, const std::string& name) {
+    return std::any_of(r.hide.begin(), r.hide.end(), [&](auto& h) { return h.find('/') != std::string::npos ? above + "/" + name == h : name.rfind(h, 0) == 0 || above.rfind(h, 0) == 0; });
+}
+
 const Goods* goodsOf(const std::string& kind) {
     for (auto& g : goods)
         if (kind == g.kind) return &g;
@@ -47,6 +70,7 @@ static bool row(const std::string& word, const std::string& rest, Inside& r) {
     if (word == "off") return s >> p.x >> p.y >> p.z ? (r.off.push_back(p), true) : false;
     if (word == "span") return bool(s >> r.span.at.x >> r.span.at.y >> r.span.at.z >> r.span.size.x >> r.span.size.y >> r.span.size.z);
     if (word == "door") return bool(s >> r.door.x >> r.door.y >> r.door.z >> r.doorSize.x >> r.doorSize.y >> r.doorSize.z);
+    if (word == "front") return s >> r.front.x >> r.front.z && std::fabs(std::hypot(r.front.x, r.front.z) - 1) < 0.01f;
     if (word == "leaf") {
         Leaf l;
         if (!(s >> l.hinge.x >> l.hinge.y >> l.hinge.z >> l.yaw >> l.swing)) return false;
@@ -67,7 +91,7 @@ bool parse(std::istream& in, Inside& out) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         size_t gap = line.find(' ');
         std::string word = line.substr(0, gap);
-        static const char* own[] = {"root", "shared", "glow", "hide", "away", "hours", "home", "off", "door", "span", "leaf", "take"};
+        static const char* own[] = {"root", "shared", "glow", "hide", "away", "hours", "home", "off", "door", "front", "span", "leaf", "take"};
         if (std::none_of(std::begin(own), std::end(own), [&](auto* w) { return word == w; })) rest << line << '\n';
         else if (gap == std::string::npos || !row(word, line.substr(gap + 1), r)) return false;
     }
@@ -78,6 +102,26 @@ bool parse(std::istream& in, Inside& out) {
     }
     out = std::move(r);
     return true;
+}
+
+bool within(const Inside& r, places::Spot l) {
+    return std::fabs(l.x - r.span.at.x) < r.span.size.x / 2 && std::fabs(l.z - r.span.at.z) < r.span.size.z / 2 && l.y > r.span.at.y - r.span.size.y / 2 - 0.5f && l.y < r.span.at.y + r.span.size.y / 2;
+}
+
+places::Spot outward(const Inside& r) {
+    if (r.leaves.empty()) return {};
+    const Leaf& leaf = r.leaves[0];
+    float turn = leaf.yaw * 0.01745329f, x = std::sin(turn), z = std::cos(turn);
+    bool given = r.front.x != 0 || r.front.z != 0;
+    float side = given ? r.front.x * x + r.front.z * z : (leaf.hinge.x - r.span.at.x) * x + (leaf.hinge.z - r.span.at.z) * z;
+    return side < 0 ? places::Spot{-x, 0, -z} : places::Spot{x, 0, z};
+}
+
+bool indoors(const Inside& r, places::Spot l) {
+    if (!within(r, l)) return false;
+    if (r.leaves.empty() || std::hypot(l.x - r.door.x, l.z - r.door.z) > 3) return true;
+    places::Spot out = outward(r), hinge = r.leaves[0].hinge;
+    return (l.x - hinge.x) * out.x + (l.z - hinge.z) * out.z < 0.2f;
 }
 
 bool openAt(const Inside& r, int minute) {

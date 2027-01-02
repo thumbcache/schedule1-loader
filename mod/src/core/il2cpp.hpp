@@ -1,6 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 struct Class;
@@ -55,6 +56,8 @@ Object* create(Class* c);
 Object* newArray(Class* element, size_t count);
 Class* nested(Class* outer, const char* name);
 bool setRef(Object* owner, const char* field, Object* value);
+void stored(Object* array, size_t bytes);
+void put(Object* array, size_t index, Object* value);
 bool detour(void* target, void* replacement, void** original);
 bool growArray(Object* owner, const char* field, size_t count, size_t elementSize);
 void* swapMethod(Method* m, void* replacement);
@@ -71,6 +74,7 @@ template <class T> T get(Object* o, const char* field, T fallback) {
     return fallback;
 }
 template <class T> bool write(Object* o, const char* field, T value) {
+    if constexpr (std::is_same_v<T, Object*>) return setRef(o, field, value);
     int off = o ? offset(classOf(o), field) : 0;
     if (off <= 0) return false;
     *(T*)((char*)o + off) = value;

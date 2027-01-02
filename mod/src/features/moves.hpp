@@ -15,19 +15,21 @@ enum class Act { None, Slide, Climb, Vault, Fall, Work };
 struct Doing {
     Act act = Act::None;
     use::Place root;
-    float time = 0, lean = 0, height = 0, distance = 0.42f, top = 0, rung = 0.3f, reach = 0, risen = 0, share = 0, down = 0, dip = 0;
+    float time = 0, lean = 0, height = 0, distance = 0.42f, top = 0, rung = 0.3f, reach = 0, risen = 0, share = 0, down = 0, dip = 0, sill = 0, beyond = 0, ground = 0;
     Figure figure;
     int tool[2] = {-1, -1};
     int over = 0;
+    bool window = false;
 };
 const Doing& doing();
 
 struct Task {
     Figure figure;
     use::Place root;
-    use::V stand, lean;
+    use::V stand, lean, focus;
+    float gaze = 0, wide = 50;
     int tool[2] = {-1, -1};
-    bool hold = false;
+    bool hold = false, first = false;
     std::string shared;
 };
 void work(const Task& task);
@@ -38,6 +40,7 @@ use::V feetNow();
 struct Gap { bool any = false; use::V at, way, landing; };
 Gap windowAhead();
 void climbIn();
+void jolt(float down, float side, float roll);
 void walkNotIn();
 
 struct Helper {

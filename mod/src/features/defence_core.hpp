@@ -6,11 +6,11 @@
 #include <vector>
 
 namespace defence {
-enum class Gear { Alarm, Door, Guard, Camera, Count };
+enum class Gear { Alarm, Door, Guard, Camera, Training, Count };
 enum class Often { Off, Rare, Normal, Count };
 enum class Stage { Quiet, Warned, Fight };
 enum class End { None, Held, Robbed, Spared };
-constexpr int gears = (int)Gear::Count, guardsMost = 3, guardWage = 200, lotsMost = 3, dayMinutes = 1440;
+constexpr int gears = (int)Gear::Count, guardsMost = 3, gradeMost = 3, lotsMost = 3, dayMinutes = 1440;
 constexpr float shareMost = 0.15f, worthMost = 3000, warnTime = 180;
 
 struct Offer { const char *name, *about; float price; };
@@ -19,7 +19,7 @@ extern const Offer offers[gears];
 struct Site {
     std::string code;
     bool alarm = false, door = false, camera = false, safehouse = false;
-    int guards = 0, down = 0;
+    int guards = 0, down = 0, grade = 1;
     int standing() const { return guards > down ? guards - down : 0; }
 };
 struct Raid {
@@ -99,6 +99,11 @@ bool gaveBack(State& s, size_t index, int count);
 std::vector<Loss> losses(const std::vector<Stack>& stock, int lots, unsigned seed);
 
 Answer buy(State& s, const std::string& what, const std::string& code, float balance, int day);
+float priceOf(const Site& site, Gear gear);
+int wageOf(int grade);
+float healthOf(int grade);
+std::string aboutGuards(int grade);
+std::string aboutTraining(int grade);
 std::string billOf(const Charge& c);
 bool paid(State& s);
 void unpaid(State& s);

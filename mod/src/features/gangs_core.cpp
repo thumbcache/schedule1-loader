@@ -175,6 +175,7 @@ static void challenge(Board& b, const World& w, const Dice& dice) {
 }
 
 static void overdue(Board& b, Incident i) {
+    if (i.kind == Kind::Takeover) return tell(b, "You left it too long", crewList[i.gang].name + std::string(" still hold ") + streets[i.street].name);
     if (i.kind == Kind::Robbery) return tell(b, "Too late", crewList[i.gang].name + std::string(" got away with ") + lossText(i.loss));
     fall(b, i.street, 0, 20);
     raise(b, i.street, i.gang + 1, 20, most);
@@ -269,12 +270,35 @@ bool collect(Board& b, int street, uint64_t who) {
     return true;
 }
 
+static constexpr float foothold = 15;
+bool canTake(const Board& b, const bool* open, int street) {
+    int o = ownerOf(b, street);
+    if (!b.begun || o < 1 || !open[streets[street].region] || ongoing(b, Kind::Takeover) || peaceful(b, o - 1)) return false;
+    for (auto& i : b.incidents)
+        if (i.street == street) return false;
+    if (b.holds[street].share[0] >= foothold) return true;
+    for (int s = 0; s < (int)streets.size(); s++)
+        if (ownerOf(b, s) == 0 && adjacent(s, street)) return true;
+    return false;
+}
+
+bool takeOver(Board& b, const World& w, int street) {
+    if (quietNow(w) || !canTake(b, w.open, street)) return false;
+    Incident i;
+    i.id = b.next++, i.kind = Kind::Takeover, i.gang = ownerOf(b, street) - 1, i.street = street, i.hours = 6;
+    i.people = street == crewList[i.gang].home ? 4 : std::clamp(int(b.gangs[i.gang].men / 4) + 1, 2, 4);
+    b.incidents.push_back(i);
+    provoke(b, i.gang, 15);
+    tell(b, "You are going for " + std::string(streets[street].name), std::string(crewList[i.gang].name) + " know. Beat them there within 6 hours");
+    return true;
+}
+
 int priceOfPeace(const Board& b, int gang) { return 100 + 50 * heldBy(b, gang + 1) + 5 * int(b.gangs[gang].heat); }
 void buyPeace(Board& b, int gang) {
     if (gang < 0 || gang >= crews) return;
     Gang& g = b.gangs[gang];
     g.peace = peaceHours, g.heat = std::max(0.f, g.heat - 30);
-    std::erase_if(b.incidents, [&](const Incident& i) { return i.gang == gang && i.kind == Kind::Challenge && !i.busy; });
+    std::erase_if(b.incidents, [&](const Incident& i) { return i.gang == gang && i.kind != Kind::Robbery && !i.busy; });
     tell(b, "Peace with " + std::string(crewList[gang].name), "They leave you and your dealers alone for two days");
 }
 
@@ -305,11 +329,16 @@ Loss settle(Board& b, int gang, int street, int incident, Result r, int down) {
     if (r == Result::Won) {
         g.rest = 36, g.heat = std::min(100.f, g.heat + 10);
         winStreet(b, gang, street);
+        if (was.kind == Kind::Takeover && street != crewList[gang].home) fall(b, street, gang + 1, 30), raise(b, street, 0, std::max(0.f, 60 - b.holds[street].share[0]), most);
         std::string gain = was.loss.any() ? was.loss.name + " gets " + lossText(was.loss) + " back" : ownerOf(b, street) == 0 ? "Your hold is stronger" : "Your name counts for more there";
         tell(b, "You beat " + who + " at " + place, gain);
     } else if (was.id && was.kind == Kind::Challenge) {
         fall(b, street, 0, 20), raise(b, street, gang + 1, 20, most), b.lost++;
         tell(b, who + " won at " + place, "Your hold slipped. Deal there or win the next fight");
+    } else if (was.id && was.kind == Kind::Takeover) {
+        fall(b, street, 0, 8), b.lost++;
+        g.heat = std::max(0.f, g.heat - 10);
+        tell(b, r == Result::Lost ? who + " beat you at " + place : "You left " + place, "They still hold it. Try again when you are ready");
     } else if (was.id) {
         was.busy = false;
         b.incidents.push_back(was);
@@ -333,6 +362,7 @@ std::string lossText(const Loss& l) {
 
 std::string about(const Board&, const Incident& i) {
     std::string who = crewList[i.gang].name, place = streets[i.street].name;
+    if (i.kind == Kind::Takeover) return "You are taking " + place + " from " + who;
     return i.kind == Kind::Challenge ? who + " are moving on " + place : who + " have " + lossText(i.loss) + " of " + i.loss.name + "'s at " + place;
 }
 
@@ -412,9 +442,9 @@ static void readGangs(const std::string& text, Board& b) {
 static void readIncidents(const std::string& text, Board& b) {
     for (auto& row : split(text, '|')) {
         auto f = split(row, ',');
-        if (f.size() < 7 || b.incidents.size() >= 2) continue;
+        if (f.size() < 7 || b.incidents.size() >= 3) continue;
         Incident i;
-        i.id = whole(f[0], 0, 1 << 30), i.kind = whole(f[1], 0, 1) ? Kind::Robbery : Kind::Challenge, i.gang = whole(f[2], 0, crews - 1);
+        i.id = whole(f[0], 0, 1 << 30), i.kind = Kind(whole(f[1], 0, 2)), i.gang = whole(f[2], 0, crews - 1);
         i.street = whole(f[3], 0, (int)streets.size() - 1), i.people = whole(f[4], 1, 4), i.hours = whole(f[5], 1, 48), i.loss = readLoss(f[6]);
         if (i.id) b.incidents.push_back(i);
     }

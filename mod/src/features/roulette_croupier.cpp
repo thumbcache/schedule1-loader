@@ -79,6 +79,7 @@ static void dress(Worker& w) {
         ok = character::avatarObject(clothes[i].id) && character::packed(clothes[i].id, &clothes[i].tint, p);
         if (ok) ((character::Packed*)((char*)all.object + 0x20))[i] = p;
     }
+    if (ok) il::stored(all.object, std::size(clothes) * sizeof(character::Packed));
     if (ok) ok = il::setRef(outfit.object, "AvatarObjects", all.object);
     bool worn = false;
     if (ok) il::call(appearance, "ApplyOutfit", {outfit.object}, "Outfit", &worn);

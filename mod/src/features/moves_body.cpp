@@ -34,6 +34,7 @@ static void bendArm(Body& b, int side, const Limb& hand, V from) {
     };
     Q upper = bone(arm.joint - from), fore = bone(arm.end - arm.joint);
     float twist = use::twistOf(use::inverse(fore) * hand.facing);
+    twist *= 1 - use::ramp(std::abs(twist), 95, 180);
     int first = armOf[side];
     b.turn[first + 1] = upper * use::around({0, 1, 0}, twist * 0.15f);
     b.turn[first + 2] = fore * use::around({0, 1, 0}, twist * 0.6f);
@@ -92,10 +93,46 @@ V boneAt(const Body& b, Bone bone) {
     return parent < 0 ? b.hips : boneAt(b, (Bone)parent) + use::turn(b.turn[parent], stepTo(bone));
 }
 
+Figure within(Figure f) {
+    for (int turn = 0; turn < 2; turn++) {
+        Body b = build(f);
+        for (int i = 0; i < 2; i++) {
+            V root = boneAt(b, i ? RightArm : LeftArm), line = f.hand[i].end - root;
+            float far_ = use::length(line), most = (sizes.upper + sizes.fore) * 0.985f;
+            if (far_ > most) f.hand[i].end = root + line * (most / far_);
+        }
+    }
+    return f;
+}
+
+Figure loosened(Figure f, float most) {
+    Body b = build(f);
+    for (int i = 0; i < 2; i++) {
+        int hand = i ? RightHand : LeftHand;
+        if (f.grasp[i]) continue;
+        V fore = use::unit(boneAt(b, (Bone)hand) - boneAt(b, (Bone)(hand - 1))), along = use::turn(f.hand[i].facing, {0, 1, 0});
+        float bent = std::acos(std::clamp(use::dot(fore, along), -1.f, 1.f)) / use::turnsToRadians;
+        if (bent <= most) continue;
+        V axis = use::unit(use::cross(along, fore), use::turn(f.hand[i].facing, {1, 0, 0}));
+        f.hand[i].facing = use::around(axis, bent - most) * f.hand[i].facing;
+    }
+    return f;
+}
+
 Q handOn(V fingers, V palm) {
     V y = use::unit(fingers), z = use::unit(palm - y * use::dot(palm, y), {0, 0, 1});
     return use::fromAxes(use::cross(y, z), y, z);
 }
 
 Q footOn(V toe, V up) { return use::yz(toe, up); }
+
+Figure mixed(const Figure& a, const Figure& b, float t) {
+    Figure f = b;
+    f.hips = use::mix(a.hips, b.hips, t), f.pelvis = use::mix(a.pelvis, b.pelvis, t);
+    f.back = use::mix(a.back, b.back, t), f.look = use::mix(a.look, b.look, t), f.curl = use::mix(a.curl, b.curl, t);
+    auto limb = [&](const Limb& x, const Limb& y) { return Limb{use::mix(x.end, y.end, t), use::mix(x.bend, y.bend, t), use::mix(x.facing, y.facing, t)}; };
+    for (int i = 0; i < 2; i++) f.hand[i] = limb(a.hand[i], b.hand[i]), f.foot[i] = limb(a.foot[i], b.foot[i]);
+    for (int i = 0; i < 2; i++) f.grasp[i] = t < 0.5f ? a.grasp[i] : b.grasp[i], f.grasped[i] = t < 0.5f ? a.grasped[i] : b.grasped[i];
+    return f;
+}
 }

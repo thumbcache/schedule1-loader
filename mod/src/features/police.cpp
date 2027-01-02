@@ -1,8 +1,13 @@
+#include "grudges.hpp"
 #include "police.hpp"
+#include "robbery.hpp"
+#include "swat.hpp"
+#include "townjobs.hpp"
 #include "market_core.hpp"
 #include "servers.hpp"
 #include "style.hpp"
 #include "weapons.hpp"
+#include <cmath>
 #include <algorithm>
 #include <ctime>
 #include <filesystem>
@@ -57,11 +62,13 @@ static void load() {
         if (key == "roadblocks") options.roadblocks = v != 0;
         if (key == "bounties") options.bounties = v != 0;
         if (key == "plain") options.plain = v != 0;
+        if (key == "swat") options.swat = v != 0;
+        if (key == "heli") options.heli = v != 0;
         if (key == "key" && v >= 'A' && v <= 'Z') options.key = v;
     }
 }
 static void save() {
-    std::ofstream(optionFile()) << "enabled=" << options.enabled << "\nroadblocks=" << options.roadblocks << "\nbounties=" << options.bounties << "\nplain=" << options.plain << "\nkey=" << options.key << '\n';
+    std::ofstream(optionFile()) << "enabled=" << options.enabled << "\nroadblocks=" << options.roadblocks << "\nbounties=" << options.bounties << "\nplain=" << options.plain << "\nswat=" << options.swat << "\nheli=" << options.heli << "\nkey=" << options.key << '\n';
 }
 
 int bountyOf(const std::string& code) { return owed(book, code); }
@@ -83,6 +90,7 @@ void raise(const std::string& code, int amount, const std::string& why) {
 void take(const Call& call) {
     Call c = call;
     c.id = ++serial;
+    if (c.deed <= Deed::Heist) security::heard(vec(c.at), c.who, c.seen);
     if (file(calls, c)) logf("police: a %s is reported, %d stars, %s, answer in %.0f s", deedNames[(int)c.deed], c.stars, c.seen ? "seen" : "not seen", c.left);
 }
 
@@ -170,6 +178,7 @@ static void hostTick(const Frame& f, float dt) {
         if (settle(book, billed)) logf("police: a payment went through");
     }
     plainTick(f, all, dt);
+    swat::tick(all, on && options.swat, dt);
     board.debts.clear();
     for (auto& [code, d] : book.debts)
         if (options.bounties && suspectOf(all, code)) board.debts[code] = d.amount;
@@ -239,19 +248,33 @@ static void tick(const Frame& f) {
 static void leave() {
     inWorld = loaded = false;
     shownOpen = openable = false;
-    plainLeave(), sendHome(), clearShare();
+    plainLeave(), swat::leave(), sendHome(), clearShare();
     book = {}, board = {};
     std::lock_guard g(lock);
     look = {}, wish = 0;
 }
 
 void report(const Report& what) {
+    grudges::seen(what);
     if (!inWorld || (int)what.kind < 0 || what.kind >= Kind::Count) return;
     Call c{0, host && what.who ? std::to_string(what.who) : mine, (Deed)what.kind, spot(what.at), what.stars, what.delay, what.seen};
     if (host) return options.enabled ? take(c) : void();
     Request r;
     r.what = Request::Tell, r.call = c;
     request(r);
+}
+
+void reportAll(Report what, float reach) {
+    Object* all = nullptr;
+    il::getStatic(il::cls("ScheduleOne.PlayerScripts", "Player"), "PlayerList", &all);
+    bool any = false;
+    for (Object* p : il::list(all)) {
+        Vec3 at = il::alive(p) ? il::value(il::call(il::call(p, "get_transform"), "get_position"), Vec3{}) : Vec3{1e6f, 0, 0};
+        if (std::hypot(at.x - what.at.x, at.z - what.at.z) > reach) continue;
+        what.who = robbery::codeOf(p), any = true;
+        if (what.who) report(what);
+    }
+    if (!any) what.who = 0, report(what);
 }
 
 int stars() {
@@ -302,7 +325,7 @@ static void draw() {
 }
 
 static void settings() {
-    auto now = [] { return std::vector<int>{options.enabled, options.roadblocks, options.bounties, options.plain, options.key}; };
+    auto now = [] { return std::vector<int>{options.enabled, options.roadblocks, options.bounties, options.plain, options.swat, options.heli, options.key}; };
     auto before = now();
     optionRows();
     if (now() != before) dirty = true;

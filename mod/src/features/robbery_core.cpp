@@ -48,8 +48,18 @@ static Scene* find(Board& b, int shop) { return const_cast<Scene*>(sceneAt(b, sh
 bool heistOpen(const Board& b, const World& w) { return w.heists && !heistNow(b) && past(b.heist, w.day, heistRest) && night(w.minute); }
 int readyIn(const Hoard& h, int day) { return day < h.day ? 0 : std::max(0, hotDays - (day - h.day)); }
 
+int hushedShop(const Board& b, Spot me, const std::vector<bool>& closed, int day) {
+    int best = -1;
+    float least = 3.6f;
+    for (int i = 0; i < (int)std::min(shops.size(), closed.size()); i++) {
+        float away = std::hypot(shops[i].door.x - me.x, shops[i].door.z - me.z);
+        if (closed[i] && shops[i].closes && std::fabs(shops[i].door.y - me.y) < 2.5f && away < least) least = away, best = i;
+    }
+    return best >= 0 && (sceneAt(b, best) || rested(b, best, day)) ? best : -1;
+}
+
 float holdOf(const std::string& verb, bool tools) {
-    if (verb == "door" || verb == "pry") return tools || verb == "pry" ? 3.f : 6.f;
+    if (verb == "door" || verb == "pry" || verb == "lever") return tools || verb != "door" ? 3.f : 6.f;
     if (verb == "reach") return 2.8f;
     if (verb == "climb") return 0.35f;
     if (verb == "smash") return 0.95f;
@@ -144,10 +154,13 @@ static bool runTill(Scene& s, const Memory& m, const World& w, float dt, const D
     if (s.stage == Empty && held && (s.next -= dt) <= 0) {
         int part = s.till <= 120 ? s.till : std::max(60, s.till / 4 / 5 * 5);
         s.next = bundleTime;
-        if (d.cash(part, shop.till)) s.till -= part, s.taken += part;
-        if (s.till <= 0) d.speak(s.shop, "That's everything. Please just go."), s.stage = Away;
+        uint64_t by = *s.crew.begin();
+        for (auto& p : w.people)
+            if (p.aim == s.shop && !p.down && within(p.at, shop.till, aimReach)) by = p.who;
+        if (part > 0 && d.give(part, shop.till, by)) s.till -= part, s.taken += part;
     }
-    if (s.stage != Away && s.idle > 6) {
+    if (s.stage == Empty && s.till <= 0) d.speak(s.shop, "That's everything. Please just go."), s.stage = Away;
+    if (s.stage != Away && s.idle > (anyWithin(w, shop.till, 1.3f) ? 12 : 6)) {
         s.stage = Away, s.alarm = std::min(s.alarm, 2.f);
         d.speak(s.shop, "I'm calling the police!");
     }
@@ -216,11 +229,15 @@ void advance(Board& b, Memory& m, const World& w, float dt, const Deed& d) {
     loot::advance(b, m, w, dt, d);
 }
 
-static bool openDoor(Board& b, const World& w, const Person& p, int n, float alarm, const Deed& d) {
+static bool openDoor(Board& b, const World& w, const Person& p, int n, float alarm, bool loud, const Deed& d) {
     if (n < 0 || n >= (int)shops.size() || !shops[n].closes || !w.closed[n] || !w.breaks || !within(p.at, shops[n].door, handReach)) return false;
-    if (Scene* s = find(b, n)) return s->kind == Kind::Break && !std::exchange(s->forced, true);
+    if (Scene* s = find(b, n)) {
+        if (s->kind != Kind::Break || s->forced) return false;
+        return s->loud = loud, s->forced = true;
+    }
     if (!rested(b, n, w.day)) return false;
-    startBreak(b, n, p.who, w, alarm, d).forced = true;
+    Scene& s = startBreak(b, n, p.who, w, alarm, d);
+    s.forced = true, s.loud = loud;
     return true;
 }
 
@@ -233,8 +250,9 @@ static Scene* searched(Board& b, const World& w, const Person& p, int n, const D
 
 static bool takeTill(Board& b, const World& w, const Person& p, int n, const Deed& d) {
     if (n < 0 || n >= (int)shops.size() || !within(p.at, shops[n].till, handReach)) return false;
-    Scene* s = searched(b, w, p, n, d);
-    if (!s || s->till <= 0 || !d.cash(s->till, shops[n].till)) return false;
+    Scene* now = find(b, n);
+    Scene* s = now && now->kind == Kind::Till ? now->stage == Empty ? now : nullptr : searched(b, w, p, n, d);
+    if (!s || s->till <= 0 || !d.give(s->till, shops[n].till, p.who)) return false;
     s->taken += std::exchange(s->till, 0);
     return true;
 }
@@ -252,7 +270,7 @@ static bool takeExtra(Board& b, const World& w, const Person& p, int n, const De
         return true;
     }
     int amount = roll(shops[n].least, shops[n].most, d);
-    if (!d.cash(amount, shops[n].extra)) return false;
+    if (!d.give(amount, shops[n].extra, p.who)) return false;
     s->extra = 0, s->taken += amount;
     return true;
 }
@@ -294,10 +312,10 @@ static bool payOut(Board& b, const Person& p, int id, bool fence, int day, const
     for (int part; h->amount > 0; h->amount -= part, any = true) {
         part = std::min(h->amount, 1000);
         Spot at{p.at.x, p.at.y + 0.6f, p.at.z};
-        if (!d.cash(part, at)) break;
+        if (!d.give(part, at, p.who)) break;
     }
     if (!any) *h = before;
-    if (h->amount > 0) d.note("There is no room for the money right now. It stays in the bag.");
+    if (h->amount > 0) d.note("The money could not be handed over right now. It stays in the bag.");
     else b.hoards.erase(h);
     return any;
 }
@@ -309,8 +327,8 @@ bool act(Board& b, Memory& m, const World& w, uint64_t who, const std::string& v
     auto last = m.acted.find(who);
     if (wait > 0 && last != m.acted.end() && m.time - last->second < wait) return false;
     bool done = false;
-    if (verb == "door" || verb == "pry") done = openDoor(b, w, *p, n, verb == "pry" ? 45.f : 30.f, d);
-    if (verb == "reach" && n >= 0 && n < (int)w.gone.size() && w.gone[n]) done = openDoor(b, w, *p, n, 38, d);
+    if (verb == "door" || verb == "pry" || verb == "lever") done = openDoor(b, w, *p, n, verb == "door" ? 30.f : 45.f, verb != "pry", d);
+    if (verb == "reach" && n >= 0 && n < (int)w.gone.size() && w.gone[n]) done = openDoor(b, w, *p, n, 38, false, d);
     if (verb == "till") done = takeTill(b, w, *p, n, d);
     if (verb == "extra") done = takeExtra(b, w, *p, n, d);
     if (verb == "heist" || verb == "bag" || verb == "pin" || verb == "miss") done = heistStep(b, w, *p, verb, d);
@@ -334,7 +352,7 @@ std::string pack(const Board& b, bool saving) {
     for (auto& h : hoards) out << h.id << ',' << h.amount << ',' << h.day << ':';
     out << ';';
     for (auto& s : b.scenes)
-        if (!saving) out << s.id << ',' << (int)s.kind << ',' << s.shop << ',' << s.stage << ',' << (int)std::ceil(s.alarm) << ',' << s.till << ',' << s.extra << ',' << s.taken << ',' << s.pin << ',' << s.misses << ',' << s.bags << ',' << s.bag << ',' << s.forced << ',' << s.called << ':';
+        if (!saving) out << s.id << ',' << (int)s.kind << ',' << s.shop << ',' << s.stage << ',' << (int)std::ceil(s.alarm) << ',' << s.till << ',' << s.extra << ',' << s.taken << ',' << s.pin << ',' << s.misses << ',' << s.bags << ',' << s.bag << ',' << s.forced + s.loud * 2 << ',' << s.called << ':';
     std::string text = out.str();
     loot::pack(b.loot, saving, text);
     return text;
@@ -358,7 +376,7 @@ static void readScene(const std::string& text, Board& b) {
     if (n.size() != 14 || n[1] < 0 || n[1] >= (int)Kind::Count || n[2] >= (int)shops.size() || (n[1] != (int)Kind::Heist && n[2] < 0)) return;
     Scene s;
     s.id = n[0], s.kind = (Kind)n[1], s.shop = n[2], s.stage = n[3], s.alarm = (float)n[4], s.till = n[5], s.extra = n[6], s.taken = n[7];
-    s.pin = n[8], s.misses = n[9], s.bags = n[10], s.bag = n[11], s.forced = n[12], s.called = n[13];
+    s.pin = n[8], s.misses = n[9], s.bags = n[10], s.bag = n[11], s.forced = n[12] & 1, s.loud = n[12] & 2, s.called = n[13];
     b.scenes.push_back(s);
 }
 

@@ -105,7 +105,7 @@ static bool dress(const Garment& g, Object* object) {
     for (Object* r : look ? partsOf(object, "SkinnedMeshRenderer") : std::vector<Object*>{}) {
         Object* slots = il::call(r, "get_sharedMaterials");
         size_t n = slots ? *(size_t*)((char*)slots + 0x18) : 0;
-        for (size_t i = 0; i < n; i++) ((Object**)((char*)slots + 0x20))[i] = look;
+        for (size_t i = 0; i < n; i++) il::put(slots, i, look);
         if (n) il::call(r, "set_sharedMaterials", {slots}), count++;
     }
     return count > 0;

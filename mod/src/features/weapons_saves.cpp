@@ -5,7 +5,10 @@
 #include "fights.hpp"
 #include "defence.hpp"
 #include "game.hpp"
+#include "farm.hpp"
 #include "gangs.hpp"
+#include "grudges.hpp"
+#include "bankjob.hpp"
 #include "il2cpp.hpp"
 #include "garage.hpp"
 #include "glass_break.hpp"
@@ -220,11 +223,14 @@ static void takeStock() {
     robbery::worldOpened(saveKey, worldTime());
     garage::worldOpened(saveKey, worldTime());
     gangs::worldOpened(saveKey, worldTime());
+    grudges::worldOpened(saveKey, worldTime());
+    bankjob::worldOpened(saveKey, worldTime());
     defence::worldOpened(saveKey, worldTime());
     bar::worldOpened(saveKey, worldTime());
     fights::worldOpened(saveKey, worldTime());
     club::worldOpened(saveKey, worldTime());
     toll::worldOpened(saveKey, worldTime());
+    farm::worldOpened(saveKey, worldTime());
     backroom::worldOpened(saveKey, worldTime());
     panes::worldOpened(saveKey, worldTime());
     auto records = readRecords();
@@ -269,11 +275,14 @@ void savesBefore() {
     robbery::beforeSave(saveKey, timeOf(now), worldTime());
     garage::beforeSave(saveKey, timeOf(now), worldTime());
     gangs::beforeSave(saveKey, timeOf(now), worldTime());
+    grudges::beforeSave(saveKey, timeOf(now), worldTime());
+    bankjob::beforeSave(saveKey, timeOf(now), worldTime());
     defence::beforeSave(saveKey, timeOf(now), worldTime());
     bar::beforeSave(saveKey, timeOf(now), worldTime());
     fights::beforeSave(saveKey, timeOf(now), worldTime());
     club::beforeSave(saveKey, timeOf(now), worldTime());
     toll::beforeSave(saveKey, timeOf(now), worldTime());
+    farm::beforeSave(saveKey, timeOf(now), worldTime());
     backroom::beforeSave(saveKey, timeOf(now), worldTime());
     panes::beforeSave(saveKey, timeOf(now), worldTime());
     noted = entriesNow();
@@ -293,11 +302,14 @@ static void record() {
     robbery::afterSave(saveKey, worldTime());
     garage::afterSave(saveKey, worldTime());
     gangs::afterSave(saveKey, worldTime());
+    grudges::afterSave(saveKey, worldTime());
+    bankjob::afterSave(saveKey, worldTime());
     defence::afterSave(saveKey, worldTime());
     bar::afterSave(saveKey, worldTime());
     fights::afterSave(saveKey, worldTime());
     club::afterSave(saveKey, worldTime());
     toll::afterSave(saveKey, worldTime());
+    farm::afterSave(saveKey, worldTime());
     backroom::afterSave(saveKey, worldTime());
     panes::afterSave(saveKey, worldTime());
     if (!written) return;

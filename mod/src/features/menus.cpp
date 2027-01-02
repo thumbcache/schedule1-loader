@@ -117,9 +117,9 @@ static bool buildTabs(Object* screen) {
     il::Held grown;
     grown.set(il::newArray(il::classOf(categories[0]), categories.size() + 2));
     if (!grown.object) return false;
-    Object** slot = (Object**)((char*)grown.object + 0x20);
-    for (Object* c : categories) *slot++ = c;
-    for (auto& c : tabs.category) *slot++ = c.object;
+    size_t slot = 0;
+    for (Object* c : categories) il::put(grown.object, slot++, c);
+    for (auto& c : tabs.category) il::put(grown.object, slot++, c.object);
     tabs.known.set(known);
     tabs.content.set(content);
     bool ok = il::write(screen, "_initialized", false) && il::setRef(screen, "Categories", grown.object);
@@ -228,9 +228,7 @@ static void onPress(Object* self, Method* m) {
     if (inviteFull) return;
     bool overlay = il::value(il::callStatic(il::cls("Steamworks", "SteamUtils"), "IsOverlayEnabled"), true);
     logf("menus: invite pressed, steam overlay %s", overlay ? "on" : "off");
-    notice = overlay ? "" : "Turn on the Steam overlay to invite friends.";
-    noticed = GetTickCount();
-    if (overlay) servers::invite();
+    servers::invite();
 }
 
 static bool hookPress() {

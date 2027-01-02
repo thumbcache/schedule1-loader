@@ -50,6 +50,7 @@ static const Names dressy = {"buttonupshirt", "buttonupshirt", "buttonupshirtrol
 static const Names easy = {"tshirt", "tuckedtshirt", "vneckshirt", "buttonupshirtrolled", "flannelbuttonupshirt"};
 
 static bool masked(Look look) { return look >= Look::Masked1 && look <= Look::Masked3; }
+static bool guarding(Look look) { return (look >= Look::Guard1 && look <= Look::Swat) || look == Look::Cash; }
 static Wardrobe wardrobe(Look look, bool male) {
     switch (look) {
         case Look::Worker: return {{"tshirt", "tuckedtshirt", "flannelbuttonupshirt"}, {"overalls", "cargopants", "cargopants"}, {"combatboots"}, {}, {"cap", "beanie"}, 0, 0.55f};
@@ -62,6 +63,13 @@ static Wardrobe wardrobe(Look look, bool male) {
         case Look::Masked1:
         case Look::Masked2:
         case Look::Masked3: return {{"tshirt"}, {"cargopants", "jeans"}, {"combatboots"}, {"collarjacket"}, {"beanie"}, 1, 1};
+        case Look::Guard1: return {{"tshirt"}, {"cargopants"}, {"combatboots"}, {"tacticalvest"}, {}, 1, 0};
+        case Look::Guard2: return {{"buttonupshirtrolled", "tuckedtshirt"}, {"cargopants"}, {"combatboots"}, {"tacticalvest"}, {"cap"}, 1, 1};
+        case Look::Guard3: return {{"buttonupshirt"}, {"cargopants"}, {"combatboots"}, {"policetacticalvest"}, {"cap"}, 1, 1};
+        case Look::Swat: return {{"buttonupshirt"}, {"cargopants"}, {"combatboots"}, {"policetacticalvest"}, {"beanie"}, 1, 1};
+        case Look::Courier: return {{"tshirt"}, {"jeans"}, {"sneakers"}, {}, {"cap"}, 0, 1};
+        case Look::Cash: return {{"buttonupshirt"}, {"cargopants"}, {"combatboots"}, {"policetacticalvest"}, {"cap"}, 1, 1};
+        case Look::Medic: return {{"buttonupshirt"}, {"cargopants"}, {"combatboots"}, {}, {"cap"}, 0, 0.6f};
         case Look::Tough: return {{"tshirt", "vneckshirt"}, {"jeans", "cargopants"}, {"combatboots"}, {"collarjacket", "openvest"}, {}, 0.8f, 0};
         default: return {easy, male ? Names{"jeans", "jeans", "cargopants", "jorts"} : Names{"jeans", "jeans", "skirt", "jorts"}, male ? Names{"sneakers", "dressshoes", "sandals"} : Names{"sneakers", "flats", "sandals"}, {"openvest", "blazer", "collarjacket"}, {"cap", "flatcap", "buckethat"}, 0.25f, 0.15f};
     }
@@ -92,6 +100,7 @@ static Object* packedArray(const std::vector<Piece>& pieces) {
         ok = character::packed(known[i]->id, &known[i]->tint, p);
         if (ok) ((Packed*)((char*)array.object + 0x20))[i] = p;
     }
+    if (ok) il::stored(array.object, known.size() * sizeof(Packed));
     Object* made = ok ? array.object : nullptr;
     array.set(nullptr);
     return made;
@@ -138,15 +147,16 @@ static Object* face(const Spec& s, Dice& dice) {
     std::vector<Piece> pieces = {{dice.pick(faces), {0, 0, 0, 1}}, {"eyeshadow", {0, 0, 0, dice.between(0.35f, 0.8f)}}};
     if (older) pieces.push_back({"oldpersonwrinkles", {0, 0, 0, dice.between(0.3f, 0.8f)}});
     else if (dice.chance(0.18f)) pieces.push_back({"freckles", {0, 0, 0, 0.5f}});
-    if (male && !masked(s.look) && dice.chance(0.45f)) pieces.push_back({dice.pick(beards), hair});
+    if (male && !masked(s.look) && s.look != Look::Swat && dice.chance(0.45f)) pieces.push_back({dice.pick(beards), hair});
     pieces.push_back({dice.pick(male ? maleHair : femaleHair), hair});
     Object* array = packedArray(pieces);
     return array && il::setRef(naked, "AvatarObjects", array) ? naked : nullptr;
 }
 
-static bool rough(Look look) { return look >= Look::Tough && look < Look::Count; }
+static bool rough(Look look) { return look >= Look::Tough && look < Look::Courier; }
 static Tint shade(Look look, const Tint& usual) {
     static const Tint crews[] = {{0.13f, 0.45f, 0.43f}, {0.66f, 0.33f, 0.12f}, {0.40f, 0.20f, 0.52f}};
+    if (look == Look::Courier) return {0.62f, 0.07f, 0.08f};
     return look >= Look::Crew1 && look <= Look::Crew3 ? crews[(int)look - (int)Look::Crew1] : usual;
 }
 
@@ -158,6 +168,21 @@ static void darken(std::vector<Piece>& worn) {
     worn.push_back({"respirator", {0.12f, 0.12f, 0.13f}});
 }
 
+static void uniform(std::vector<Piece>& worn, Look look) {
+    static const Tint shirts[] = {{0.30f, 0.31f, 0.33f}, {0.13f, 0.14f, 0.17f}, {0.08f, 0.08f, 0.09f}, {0.05f, 0.055f, 0.07f}};
+    for (size_t i = 0; i < worn.size(); i++) worn[i].tint = i ? Tint{0.07f, 0.07f, 0.08f} : look == Look::Cash ? Tint{0.16f, 0.20f, 0.17f} : shirts[(int)look - (int)Look::Guard1];
+    if (look == Look::Guard1) return;
+    worn.push_back({"belt", {0.06f, 0.06f, 0.06f}});
+    if (look >= Look::Guard3 || look == Look::Cash) worn.push_back({"gloves", {0.05f, 0.05f, 0.06f}});
+    if (look == Look::Swat && character::avatarObject("respirator")) worn.push_back({"respirator", {0.06f, 0.06f, 0.07f}});
+}
+
+static void scrubs(std::vector<Piece>& worn) {
+    for (size_t i = 0; i < worn.size(); i++) worn[i].tint = i == 0 ? Tint{0.88f, 0.90f, 0.91f} : i == 2 ? Tint{0.07f, 0.07f, 0.08f} : Tint{0.09f, 0.13f, 0.24f};
+    if (worn.size() > 3 && worn.back().id == "belt") worn.pop_back();
+    worn.push_back({"gloves", {0.25f, 0.45f, 0.70f}});
+}
+
 static std::vector<Piece> clothes(const Spec& s, Dice& dice) {
     bool male = s.sex == Sex::Male;
     Wardrobe w = wardrobe(s.look, male);
@@ -167,10 +192,12 @@ static std::vector<Piece> clothes(const Spec& s, Dice& dice) {
     out.push_back({dice.pick(w.tops), shade(s.look, dice.pick(cloth))});
     out.push_back({bottom, dice.pick(trousers)});
     out.push_back({dice.pick(w.shoes), dice.pick(leather)});
-    if (bottom != "skirt" && bottom != "overalls" && dice.chance(0.3f)) out.push_back({"belt", dice.pick(leather)});
+    if (bottom != "skirt" && bottom != "overalls" && !guarding(s.look) && dice.chance(0.3f)) out.push_back({"belt", dice.pick(leather)});
     if (!w.over.empty() && bottom != "overalls" && dice.chance(w.overOdds)) out.push_back({dice.pick(w.over), shade(s.look, dice.pick(trousers))});
     if (!w.hats.empty() && dice.chance(w.hatOdds)) out.push_back({dice.pick(w.hats), shade(s.look, dice.pick(cloth))});
     if (masked(s.look)) return darken(out), out;
+    if (s.look == Look::Medic) return scrubs(out), out;
+    if (guarding(s.look)) return uniform(out, s.look), out;
     if (dice.chance(0.22f)) out.push_back({dice.chance(0.6f) ? "rectangularframeglasses" : "smallroundglasses", {0.10f, 0.10f, 0.10f}});
     return out;
 }
@@ -233,7 +260,7 @@ static void describe(Object* data, const Person& p, Object* appearance, Object* 
     il::write(health, "MaxHealth", p.spec.health > 0 ? p.spec.health : 100.f);
     il::write(health, "Invincible", false), il::write(health, "CanRevive", false);
     il::write(behaviour, "CanCallPolice", !rough(p.spec.look));
-    il::write(behaviour, "DefaultAggression", rough(p.spec.look) ? 0.7f : p.spec.look == Look::Street ? 0.25f : 0.f);
+    il::write(behaviour, "DefaultAggression", guarding(p.spec.look) ? 0.f : rough(p.spec.look) ? 0.7f : p.spec.look == Look::Street ? 0.25f : 0.f);
     il::write(il::call(data, "get_Movement"), "WalkSpeed", 1.15f + (p.spec.seed % 7) * 0.07f);
     il::write(il::call(data, "get_Interaction"), "CanBeSummoned", false);
     il::write(il::call(data, "get_Relationship"), "DisplayRelationshipValue", false);

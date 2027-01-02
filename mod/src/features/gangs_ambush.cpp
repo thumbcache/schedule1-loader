@@ -1,3 +1,4 @@
+#include "raid_road.hpp"
 #include "fights.hpp"
 #include "gangs.hpp"
 #include "gangs_trouble.hpp"
@@ -359,8 +360,8 @@ static void tidyCars() {
     last = clockNow;
     std::erase_if(leftCars, [](il::Held& h) {
         bool there = il::alive(h.object);
-        if (there && (il::value(il::call(h.object, "get_IsOccupied"), true) || distanceTo(spot(h.object)) < 70)) return false;
-        if (there) il::call(h.object, "DestroyVehicle");
+        if (there && (road::occupied(h.object) || distanceTo(spot(h.object)) < 70)) return false;
+        if (there) road::scrap(h.object);
         h.set(nullptr);
         return true;
     });

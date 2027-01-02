@@ -1,4 +1,5 @@
 #include "party.hpp"
+#include "prologue.hpp"
 #include "common.hpp"
 #include "game.hpp"
 #include "il2cpp.hpp"
@@ -20,7 +21,7 @@ static constexpr const char *cardKey = "leet.party", *modKey = "leet.mod", *noti
 static std::mutex lock, logLock;
 static View shown;
 static std::string statusText, hostName;
-static std::atomic<bool> skipPrologue{true}, modded{true};
+static std::atomic<bool> skipPrologue{false}, modded{true};
 static Joiner joiner;
 static bool lostLink, inWorldNow;
 static double bailing = -1, stopping = -1, holding = -1;
@@ -90,7 +91,7 @@ static void logStage() {
 void load() {
     std::ifstream f(optionFile());
     for (std::string line; std::getline(f, line);)
-        if (line == "skip=0") skipPrologue = false;
+        if (line == "skip=1") skipPrologue = true;
 }
 
 static void saveOptions() { std::ofstream(optionFile()) << "skip=" << skipPrologue << '\n'; }
@@ -368,6 +369,7 @@ static void hookAll() {
     hook("lobby state hook", il::cls("ScheduleOne.Networking", "Lobby"), "SetLobbyState", 1, onState, &originalState);
     hook("host exit hook", il::cls("ScheduleOne.PlayerScripts", "Player"), "RpcLogic___HostExitedGame_2166136261", 0, onExit, &originalExit);
     hook("network error hook", il::cls("FishNet.Managing", "NetworkManager"), "LogError", 1, onError, &originalError);
+    prologue::hook();
 }
 
 static bool strangerTo(uint64_t host) {
@@ -496,6 +498,7 @@ void tick(bool world, bool) {
         repairState(lobby, world);
     } else perform(joiner.see(look(lobby, host, me), now()));
     logStage();
+    prologue::tick(lobby != 0, lobby && host == me, nameOf);
     if (now() - told < 0.5) return;
     told = now();
     lobby = lobbyId();
@@ -511,7 +514,7 @@ void openLog() {
 void settings() {
     bool skip = skipPrologue;
     if (ui::gameTick("Skip the prologue when you play with friends", skip)) skipPrologue = skip, saveOptions();
-    ui::hintText("In the prologue everyone plays alone. The host's choice counts and the save file is not changed.");
+    ui::hintText("Otherwise everyone starts the prologue at the same time in their own copy and sees how far the others are. The first one to finish takes everyone into the town. The host's choice counts.");
     ImGui::Dummy({1, 4 * ui::G});
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10 * ui::G);
     if (ui::gameButton("Show multiplayer log", {330 * ui::G, 32 * ui::G}, 0x707070, 0x4D4D4D, 15)) openLog();

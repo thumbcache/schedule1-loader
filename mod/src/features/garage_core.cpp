@@ -27,7 +27,7 @@ const std::vector<Choice>& choices(Work w) {
         {{"Clear", "Everybody can look in", 0}, {"Light tint", "A little shade", 150}, {"Dark tint", "Only shapes are visible", 300}, {"Limousine", "Black from outside", 500}},
         {{"Standard", "Untouched", 0}, {"Stage 1", "Filter, exhaust and brake pads", 1500}, {"Stage 2", "New camshaft and bigger brakes", 4000}, {"Stage 3", "Turbocharger and racing brakes", 9000}},
         {{"None", "Officers see the whole trunk", 0}, {"One slot", "A false floor", 1500}, {"Two slots", "False floor and side panel", 3500}, {"Four slots", "A second floor under the first", 8000}},
-        {{"Factory map", "As the maker wrote it", 0}, {"Sport map", "Sharper pull, crackles when you lift off", 2500}, {"Pops and bangs", "Burns fuel in the exhaust on every lift", 4000}, {"Race map", "Most power, fast idle and loud bangs", 9500}},
+        {{"Factory map", "As the maker wrote it", 0}, {"Sport map", "Sharper pull, crackles when you lift off", 2500}, {"Pops and bangs", "Flames, crackle and hard bangs on every lift", 4000}, {"Race map", "Most power, antilag bangs and launch control", 9500}, {"Smoke map", "Overfuelled. Pulls hard and pours out black smoke", 12000}},
         {{"Repair", "Body, lights and engine", 0}}};
     return all[(int)w];
 }
@@ -149,10 +149,10 @@ int hiddenSlots(int stash, int slots) {
 bool slotHidden(int stash, int slots, int slot) { return slot >= 0 && slot < slots && slot >= slots - hiddenSlots(stash, slots); }
 
 Drive driveOf(const Car& car, bool damageOn) {
-    static constexpr float maps[] = {1, 1.05f, 1.06f, 1.13f}, tops[] = {1, 1.01f, 1.01f, 1.03f};
+    static constexpr float maps[] = {1, 1.05f, 1.06f, 1.13f, 1.17f}, tops[] = {1, 1.01f, 1.01f, 1.03f, 0.99f};
     static const Drive stages[] = {{1, 1, 1}, {1.12f, 1.04f, 1.08f}, {1.25f, 1.09f, 1.18f}, {1.42f, 1.15f, 1.3f}};
     Drive d = stages[std::clamp(car.at(Work::Engine), 0, 3)];
-    int map = std::clamp(car.at(Work::Ecu), 0, 3);
+    int map = std::clamp(car.at(Work::Ecu), 0, 4);
     d.torque *= maps[map], d.top *= tops[map];
     float bad = damageOn ? std::clamp((car.damage - 0.25f) / 0.75f, 0.f, 1.f) : 0;
     d.torque *= 1 - 0.3f * bad, d.top *= 1 - 0.25f * bad, d.brake *= 1 - 0.1f * bad;

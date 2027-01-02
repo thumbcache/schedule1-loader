@@ -35,7 +35,7 @@ struct Loss {
     std::vector<Goods> goods;
     bool any() const { return cash >= 1 || !goods.empty(); }
 };
-enum class Kind { Challenge, Robbery };
+enum class Kind { Challenge, Robbery, Takeover };
 struct Incident {
     int id = 0;
     Kind kind = Kind::Challenge;
@@ -72,6 +72,8 @@ int wantsRobbery(const Board& b, const World& w, const Dice& dice);
 bool robbed(Board& b, const World& w, int street, const Loss& loss);
 void deal(Board& b, int street, bool own);
 bool collect(Board& b, int street, uint64_t who);
+bool canTake(const Board& b, const bool* open, int street);
+bool takeOver(Board& b, const World& w, int street);
 int priceOfPeace(const Board& b, int gang);
 void buyPeace(Board& b, int gang);
 bool peaceful(const Board& b, int gang);

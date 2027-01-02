@@ -189,7 +189,7 @@ std::string stageText(const Joiner& j, const std::string& host, double now) {
     switch (j.stage) {
         case Stage::Connecting: return "Connecting" + seconds(j.since, now);
         case Stage::Waiting: return "Waiting for " + who + " to start a world";
-        case Stage::Prologue: return Who + " is still playing the prologue. You join when it is over.";
+        case Stage::Prologue: return Who + " is in the prologue. As soon as one of you finishes it, everyone goes into the town.";
         case Stage::HostLoading: return Who + " is loading the world" + seconds(j.since, now);
         case Stage::SigningIn: return "Signing in with " + who + seconds(j.since, now);
         case Stage::Loading: return "Loading the world" + seconds(j.since, now);
@@ -295,4 +295,22 @@ std::string withoutIds(const std::string& text) {
     }
     return safe.substr(0, 300);
 }
+
+std::string plainStep(const std::string& text) {
+    std::string out;
+    bool tag = false;
+    for (char c : text) {
+        if (c == '<') tag = true;
+        else if (c == '>' && tag) tag = false;
+        else if (!tag) out += c == '|' || (unsigned char)c < 32 ? ' ' : c;
+    }
+    if (out.size() > 90) {
+        out.resize(90);
+        while (!out.empty() && ((unsigned char)out.back() & 0xC0) == 0x80) out.pop_back();
+        if (!out.empty() && (unsigned char)out.back() >= 0xC0) out.pop_back();
+    }
+    size_t from = out.find_first_not_of(' '), to = out.find_last_not_of(' ');
+    return from == std::string::npos ? "" : out.substr(from, to - from + 1);
+}
+std::string stepOf(const std::string& line) { return line.rfind("at ", 0) == 0 ? plainStep(line.substr(3)) : ""; }
 }

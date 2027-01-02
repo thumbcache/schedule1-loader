@@ -4,9 +4,11 @@
 #include "module.hpp"
 #include "moves_fall.hpp"
 #include "moves_ledge.hpp"
+#include "moves_math.hpp"
 #include "moves_look.hpp"
 #include "moves_options.hpp"
 #include "vault_window.hpp"
+#include "breakin_core.hpp"
 #include <random>
 
 namespace moves {
@@ -21,6 +23,8 @@ struct State {
     Slide slide;
     Vault vault;
     int vaults = 0;
+    bool wasDown = false;
+    float lastSpeed = 0;
     Pass window;
     Tackle tackle;
     Doing doing;
@@ -38,6 +42,8 @@ bool caught() { return s.fine && s.seconds - s.hitTime < 1; }
 static bool working() { return s.taskAge < 0.2f; }
 void work(const Task& task) { s.task = task, s.taskAge = 0; }
 void rest() { s.taskAge = 99; }
+void jolt(float down, float side, float roll) { s.tilt = s.tilt + V{down, side, roll}; }
+
 void climbIn() { s.wants = 0.3f; }
 void walkNotIn() { s.apart = 0.3f; }
 
@@ -97,12 +103,26 @@ static V wanted() {
     return forward * axis.y + use::cross({0, 1, 0}, forward) * axis.x;
 }
 
+static bool ledgeAhead(V& way, Ledge& ledge) {
+    way = facing();
+    if (findLedge(feet(), way, s.tall, s.radius, ledge)) return true;
+    for (float up : {0.45f, 0.9f, 1.4f}) {
+        camera::Hit wall = camera::ray(feet() + V{0, up, 0}, way, s.radius + 1.1f, camera::SolidLedge);
+        V into = -flat(wall.normal);
+        if (!wall.any || use::length(into) < 0.5f || use::dot(use::unit(into), way) < 0.45f) continue;
+        into = use::unit(into);
+        if (findLedge(feet(), into, s.tall, s.radius, ledge)) return way = into, true;
+    }
+    return false;
+}
+
 static bool startVault(Object* self) {
-    if (!opt.climb || !flag(self, "_canMove") || crouchedNow() || wish().y < 0.3f) return false;
+    if (!opt.climb || !flag(self, "_canMove") || wish().y < 0.1f) return false;
     if (!(pressed(ButtonJump) || (s.air > 0.08f && held(ButtonJump)))) return false;
     Ledge ledge;
-    V way = facing();
-    if (!findLedge(feet(), way, s.tall, s.radius, ledge)) return false;
+    V way;
+    if (!ledgeAhead(way, ledge)) return false;
+    if (crouchedNow()) crouch(false);
     s.vault.start(ledge), s.way = way, s.vaultAt = s.at;
     s.doing = {}, s.doing.act = Act::Vault, s.doing.over = ledge.over ? (int)overFor(ledge.height, use::length(flat(s.velocity)), ++s.vaults) : 0, s.doing.root = {feet(), camera::looking(way)};
     s.doing.height = s.vault.height, s.doing.reach = ledge.reach + s.radius;
@@ -166,7 +186,7 @@ static bool startWindow(Object* self) {
     V start = feet();
     if (!findWindow(start, facing(), s.tall, s.radius, eyeHeight(), s.window)) return s.pushed = 0, false;
     s.lift = s.at.y - start.y, s.pushed = s.wants = 0, s.seenWindow = s.seconds, s.way = s.window.way;
-    s.doing = {}, s.doing.act = Act::Vault, s.doing.over = ++s.vaults % 2 ? (int)Over::Hands : (int)Over::Through, s.doing.root = {start, camera::looking(s.way)};
+    s.doing = {}, s.doing.act = Act::Vault, s.doing.window = true, s.doing.over = ++s.vaults % 2, s.doing.root = {start, camera::looking(s.way)};
     s.doing.height = std::max(0.1f, s.window.top() - start.y), s.doing.reach = s.window.reach;
     enable(false);
     logf("moves: through a broken window, sill %.2f m, %.1f m on", s.window.low - start.y, s.window.length);
@@ -199,8 +219,12 @@ static void stepSlide(Object* self, Method* m) {
         if (s.slide.time > 0.25f && real < s.slide.speed * 0.4f) s.slide.speed = real;
         return push((s.slide.way * s.slide.speed + V{0, -3.2f, 0}) * s.dt);
     }
+    bool rush = !stand && wish().y > 0.3f && s.slide.time > Slide::longest - 0.1f;
     s.slide.end();
-    if (stand) crouch(false);
+    if (stand || rush) crouch(false);
+    V carried = s.slide.way * s.slide.speed;
+    if (stand || rush) il::write(self, "movement", carried);
+    s.wasDown = true;
 }
 
 static void stepWork(Object* self, Method* m) {
@@ -229,10 +253,11 @@ static void onMove(Object* self, Method* m) {
     if (startWindow(self)) return stepWindow(self);
     if (startVault(self)) return stepVault(self);
     s.slide.step({}, {0, 1, 0}, s.dt);
-    bool was = crouchedNow();
+    bool was = s.wasDown;
     float speed = use::length(flat(s.velocity));
     originalMove(self, m);
-    startSlide(was, speed);
+    startSlide(was, std::max(speed, s.lastSpeed));
+    s.wasDown = crouchedNow(), s.lastSpeed = speed;
     s.sprinted = flag(self, "<IsSprinting>k__BackingField") || (s.sprinted && speed > Slide::least);
 }
 
@@ -275,7 +300,7 @@ static void describe(float dt) {
     Act before = s.doing.act;
     if (s.window.on) {
         s.doing.risen = std::max(s.doing.risen, feet().y - s.window.start.y), s.doing.share = s.window.share(), s.doing.dip = s.window.dip();
-        s.doing.root.at = feet(), s.doing.reach = std::max(0.1f, s.window.reach - s.window.gone());
+        s.doing.root.at = feet(), s.doing.sill = s.window.low - feet().y, s.doing.beyond = s.window.gone() - s.window.reach, s.doing.ground = (s.doing.beyond < 0 ? s.window.start.y : s.window.end.y) - feet().y;
     } else if (s.vault.on) {
         s.doing.risen = s.vault.risen, s.doing.share = s.vault.share(), s.doing.root.at = feet();
         s.doing.reach = std::max(0.1f, s.doing.reach - use::length(flat(s.velocity)) * dt);
@@ -295,7 +320,11 @@ static void describe(float dt) {
 static void tiltCamera(float dt) {
     V turn, sink;
     if (s.slide.on) turn = {-1.5f, 0, 5 * use::ramp(s.slide.time, 0, 0.2f)}, sink = {0, -0.22f, 0};
-    if (s.vault.on) turn = {5 * std::sin(s.vault.share() * 3.14f), 0, -3.5f * std::sin(s.vault.share() * 3.14f)}, sink = {0, 0, 0.14f + 0.24f * use::ramp(s.vault.share(), 0.35f, 0.75f)};
+    if (s.vault.on) {
+        float mid = std::sin(s.vault.share() * 3.14f), ease = std::min(1.f, mid * 1.5f);
+        V eye = breakin::eyeOf(vaulting(s.doing.height, s.doing.reach, s.doing.risen, s.doing.share, (Over)s.doing.over)), lens = vec(transformOf(il::singleton(il::cls("ScheduleOne.PlayerScripts", "PlayerCamera"))), "get_position");
+        turn = {13 * mid, 0, -3.5f * mid}, sink = {0, std::clamp((feet().y + eye.y - lens.y) * ease, -0.6f, 0.1f), std::clamp(eye.z * ease, 0.f, 0.45f)};
+    }
     if (s.doing.act == Act::Climb) turn = {0, 0, 1.4f * std::sin(s.doing.height / s.doing.rung * 3.14159f)}, sink = {0, 0, opt.hands ? 0.17f : 0};
     if (fall::running()) {
         float lie = fall::now().lying;
@@ -303,18 +332,31 @@ static void tiltCamera(float dt) {
         sink = V{0, -std::max(0.f, eye.y - feet().y - 0.34f) * lie, 0};
         turn = {-6 * lie, 0, 13 * lie};
     }
-    if (s.window.on) turn = V{7 * std::sin(s.window.share() * 3.14f), 0, -4 * std::sin(s.window.share() * 3.14f)}, sink = {0, -s.window.dip(), 0};
-    if (s.doing.act == Act::Work) sink = s.task.lean;
+    if (s.window.on) {
+        float mid = std::sin(s.window.share() * 3.14f);
+        V eye = breakin::eyeOf(slipping(s.doing.sill, s.doing.beyond, s.doing.share, s.doing.over, s.doing.ground)), lens = vec(transformOf(il::singleton(il::cls("ScheduleOne.PlayerScripts", "PlayerCamera"))), "get_position");
+        float ease = std::min(1.f, mid * 1.6f);
+        turn = {12 * mid, 0, (s.doing.over ? -3.f : 3.f) * mid}, sink = {0, std::min((feet().y + eye.y - lens.y) * ease, -s.window.dip()), std::clamp(eye.z * ease, -0.1f, 0.4f)};
+    }
+    V gaze;
+    if (s.doing.act == Act::Work) {
+        sink = s.task.lean;
+        Object* t = s.task.gaze > 0 ? transformOf(il::singleton(il::cls("ScheduleOne.PlayerScripts", "PlayerCamera"))) : nullptr;
+        if (il::alive(t)) {
+            V to = use::unit(use::turn(use::inverse(camera::quat(t, "get_rotation")), s.task.focus - vec(t, "get_position") - s.task.lean), {0, 0, 1});
+            gaze = V{std::clamp(-std::asin(std::clamp(to.y, -1.f, 1.f)) / use::turnsToRadians, -50.f, 50.f), std::clamp(std::atan2(to.x, to.z) / use::turnsToRadians, -s.task.wide, s.task.wide), 0} * s.task.gaze;
+        }
+    }
     else if (s.doing.act != Act::None) sink = use::turn(s.doing.root.facing, sink);
-    float amount = fall::running() ? std::max(0.5f, opt.tilt.load()) : opt.tilt.load(), rate = fall::running() ? 22.f : s.window.on ? 18.f : 10.f;
-    s.tilt = use::mix(turn * amount, s.tilt, std::exp(-rate * dt)), s.sink = use::mix(sink, s.sink, std::exp(-rate * dt));
+    float amount = fall::running() ? std::max(0.5f, opt.tilt.load()) : opt.tilt.load(), rate = fall::running() ? 22.f : s.window.on || s.vault.on ? 18.f : 10.f, follow = s.doing.act == Act::Work ? 18.f : rate;
+    s.tilt = use::mix(turn * amount + gaze, s.tilt, std::exp(-rate * dt)), s.sink = use::mix(sink, s.sink, std::exp(-follow * dt));
     if (use::length(s.tilt) < 0.02f && use::length(s.sink) < 0.001f) s.tilt = s.sink = {};
     camera::lean({s.sink.x, s.sink.y, s.sink.z}, {s.tilt.x, s.tilt.y, s.tilt.z});
 }
 
 static bool able(Object* officer) {
     if (!il::alive(officer) || !il::value(il::call(officer, "get_IsConscious"), false)) return false;
-    Object* avatar = il::get<Object*>(officer, "Avatar", nullptr);
+    Object* avatar = il::call(officer, "get_Avatar");
     return il::alive(avatar) && !il::value(il::call(avatar, "get_Ragdolled"), false);
 }
 
@@ -382,6 +424,7 @@ static void tick(const Frame& f) {
     describe(f.dt);
     bool busy = fall::running() || s.doing.act == Act::Work || (opt.hands && s.doing.act == Act::Climb);
     handsFree(busy);
+    camera::holdFirst(s.doing.act == Act::Work && s.task.first);
     camera::ownBody(fall::running() || s.vault.on || s.window.on || busy);
     tiltCamera(f.dt);
     look::share(s.doing.act == Act::Fall ? "fall" : s.doing.act == Act::Work ? s.task.shared : "");
@@ -392,7 +435,7 @@ static void enter(const Frame&) { s.safe = s.seconds + 12; }
 
 static void leave() {
     endWindow(true);
-    handsFree(false), camera::ownBody(false), camera::lean({}, {});
+    camera::holdFirst(false), handsFree(false), camera::ownBody(false), camera::lean({}, {});
     look::leave();
     fall::clear();
     for (auto* h : {&s.move, &s.player, &s.inventory, &s.body, &s.controller, &s.chaser}) h->set(nullptr);

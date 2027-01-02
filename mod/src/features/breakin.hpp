@@ -16,9 +16,15 @@ struct Hold {
     robbery::Spot place, hand, out;
     bool exact = false;
     Object* door = nullptr;
+    Object* car = nullptr;
     panes::Body* body = nullptr;
     int site = -1;
+    Job job;
+    bool calm = false, firm = false, bar = false, mine = false;
+    Job live;
 };
+struct Work { Job job; float share = 0, time = 0; bool self = false; };
+std::vector<Work> works();
 void hold(const Hold& now);
 void tick(const Frame& f);
 bool ready();

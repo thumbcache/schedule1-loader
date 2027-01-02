@@ -1,3 +1,4 @@
+#include "view_push.hpp"
 #include "gunplay.hpp"
 #include "gunpose.hpp"
 #include "attach.hpp"
@@ -71,7 +72,7 @@ struct Watch {
 static Watch watched[8];
 static std::vector<void*> counted;
 static float clockNow;
-static feel::Aim wrote;
+static view::Push mine;
 static il::Held cameraHeld;
 static int probe;
 static float probeFrom, probeAsked;
@@ -245,16 +246,24 @@ static void reloadPace(bool fast) {
     now.faster = fast;
 }
 
+static view::Two pushed(Object* camera) { return {il::get<float>(camera, "focusMouseX", 0), il::get<float>(camera, "focusMouseY", 0)}; }
+static void push(Object* camera, view::Two v) { il::write(camera, "focusMouseX", v.x), il::write(camera, "focusMouseY", v.y); }
 static void look(feel::Aim amount) {
     Object* camera = cameraHeld.object;
-    if (!il::alive(camera)) return;
-    il::write(camera, "focusMouseX", opt.flipSide ? -amount.x : amount.x);
-    il::write(camera, "focusMouseY", opt.flipUp ? -amount.y : amount.y);
-    wrote = amount;
+    if (il::alive(camera)) push(camera, mine.give({opt.flipSide ? -amount.x : amount.x, opt.flipUp ? -amount.y : amount.y}));
+}
+static view::Two letView() {
+    Object* camera = cameraHeld.object;
+    view::Two own = mine.given;
+    if (!il::alive(camera)) return mine = {}, view::Two{};
+    view::Two field = pushed(camera), left = mine.take(field);
+    if (view::stray(left, il::get<Object*>(camera, "focusRoutine", nullptr) != nullptr, mine)) left = {};
+    if (left.x != field.x || left.y != field.y) push(camera, left);
+    return own;
 }
 
 static void putBack() {
-    if (wrote.x != 0 || wrote.y != 0) look({});
+    letView();
     m.recoil.clear();
     reloadPace(false);
     hideReticle(false);
@@ -385,24 +394,15 @@ static void checkClimb(float pitch, float player, float asked) {
     probeAsked += asked;
 }
 
-static feel::Aim turnView(Object* camera, float dt, bool canLook) {
+static feel::Aim turnView(Object* camera, float dt, bool canLook, view::Two own) {
     feel::Aim player;
     if (canLook) {
-        float x = il::get<float>(camera, "mouseX", 0) - il::get<float>(camera, "focusMouseX", 0);
-        float y = il::get<float>(camera, "mouseY", 0) - il::get<float>(camera, "focusMouseY", 0);
-        if (wrote.x != 0 || wrote.y != 0) il::write(camera, "mouseX", x), il::write(camera, "mouseY", y);
+        float x = il::get<float>(camera, "mouseX", 0) - own.x, y = il::get<float>(camera, "mouseY", 0) - own.y;
+        if (own.any()) il::write(camera, "mouseX", x), il::write(camera, "mouseY", y);
         player = {opt.flipSide ? -x : x, opt.flipUp ? -y : y};
     }
-    if (!canLook || game::focusing(camera)) {
-        if (!canLook && (wrote.x != 0 || wrote.y != 0)) look({});
-        wrote = {};
-        m.recoil.clear();
-        return player;
-    }
-    if (!m.recoil.busy()) {
-        if (wrote.x != 0 || wrote.y != 0) look({});
-        return player;
-    }
+    if (!canLook || game::focusing(camera)) return m.recoil.clear(), player;
+    if (!m.recoil.busy()) return player;
     float pitch = -std::remainder(vec(transformOf(camera), "get_localEulerAngles").x, 360.f);
     feel::Aim out = m.recoil.step(dt, player);
     float room = std::max(0.f, 88 - pitch);
@@ -659,6 +659,7 @@ static void lowering(const Frame& f, Object* item, bool gun, bool free) {
 static void tick(const Frame& f) {
     clockNow = f.seconds;
     cameraHeld.set(f.camera);
+    view::Two own = letView();
     if (opt.on) install();
     if (originalImpact) kills();
     if (f.gun) guide(f.gun);
@@ -679,7 +680,7 @@ static void tick(const Frame& f) {
     else meleeState(f.dt);
     bool raised = gun ? il::get<bool>(item, "aimStarted", false) : m.wound > 0.05f;
     inspecting(f.dt, free, raised || m.reloading || (body.sprinting && body.speed.z > 1));
-    auto player = turnView(f.camera, f.dt, canLook);
+    auto player = turnView(f.camera, f.dt, canLook, own);
     Pose extra = together(f.dt, player, body, raised);
     if (gun) poseGun(extra, f.dt);
     else poseMelee(f.dt, extra);
@@ -692,7 +693,7 @@ static void leave() {
     for (auto& w : watched) w.health.set(nullptr), w = {};
     counted.clear();
     cameraHeld.set(nullptr);
-    wrote = {};
+    mine = {};
     show({});
 }
 

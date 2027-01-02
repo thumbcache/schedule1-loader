@@ -1,4 +1,5 @@
 #include "raid_road.hpp"
+#include <utility>
 #include <algorithm>
 #include <cmath>
 
@@ -150,6 +151,16 @@ bool away(Vec3 from, Spot& out) {
     return firstUnseen(all, {}, out);
 }
 
+bool passing(Vec3 middle, float least, float most, bool unseen, Spot& out) {
+    look();
+    std::vector<Pick> all;
+    for (auto& p : pieces)
+        if (float d = flat(p.a, middle); d > least && d < most) all.push_back({{p.a, yawOf(p)}, roll()});
+    if (unseen) return firstUnseen(all, {}, out);
+    if (all.empty()) return false;
+    return out = all[(size_t)(roll() * (float)all.size()) % all.size()].spot, true;
+}
+
 bool kerb(Vec3 door, const std::vector<Vec3>& taken, Spot& out) {
     look();
     std::vector<Pick> all;
@@ -230,6 +241,25 @@ void halt(Object* car) {
     if (Object* agent = agentOf(car)) il::call(agent, "StopNavigating");
 }
 
+bool roomBehind(Object* car) {
+    if (!il::alive(car)) return false;
+    Object* body = il::call(car, "get_transform");
+    Vec3 at = spotOf(car), ahead = il::value(il::call(body, "get_forward"), Vec3{}), behind = at - ahead * 7;
+    if (flat(at, behind) < 5 || blocked(at + Vec3{0, 1, 0}, behind + Vec3{0, 1, 0})) return false;
+    for (Object* other : vehicles())
+        if (other != car && flat(spotOf(other), behind) < 5) return false;
+    std::vector<Vec3> people = eyes();
+    return std::none_of(people.begin(), people.end(), [&](Vec3 p) { return flat(p, behind) < 5 || flat(p, at - ahead * 3) < 3; });
+}
+
+bool back(Object* car) {
+    Object* agent = agentOf(car);
+    if (!agent || !il::value(il::call(agent, "get_AutoDriving"), false) || il::value(il::call(agent, "get_IsReversing"), true)) return false;
+    bool ok = false;
+    il::call(agent, "StartReverse", {}, nullptr, &ok);
+    return ok;
+}
+
 void lights(Object* car) {
     Object* lamps = il::alive(car) ? il::get<Object*>(car, "lights", nullptr) : nullptr;
     bool on = true;
@@ -238,17 +268,73 @@ void lights(Object* car) {
 
 float speedOf(Object* car) { return il::alive(car) ? std::fabs(il::value(il::call(car, "get_Speed_Kmh"), 0.f)) : 0; }
 
+bool occupied(Object* car) {
+    if (il::value(il::call(car, "get_CurrentPlayerOccupancy"), 1) > 0) return true;
+    for (Object* npc : il::array(il::call(car, "get_OccupantNPCs")))
+        if (il::alive(npc)) return true;
+    return false;
+}
+
+void scrap(Object* car) {
+    if (!il::alive(car)) return;
+    halt(car);
+    for (Object* npc : il::array(il::call(car, "get_OccupantNPCs")))
+        if (il::alive(npc)) il::call(npc, "ExitVehicle");
+    if (occupied(car)) return void(left.emplace_back().set(car));
+    bool empty = false;
+    if (il::value(il::call(car, "get_IsOccupied"), false)) il::call(car, "set_IsOccupied", {&empty});
+    il::call(car, "DestroyVehicle");
+}
+
 void abandon(Object* car) {
     if (!il::alive(car)) return;
     halt(car);
     left.emplace_back().set(car);
 }
 
+void keep(Object* car) {
+    std::erase_if(left, [&](il::Held& h) { return h.object == car; });
+}
+
+void steady(float dt) {
+    static float wait;
+    static auto& known = *new std::vector<il::Held>;
+    if ((wait += dt) < 0.05f) return;
+    wait = 0;
+    static auto soften = (void (*)(Object*, float))il::engine("UnityEngine.Rigidbody::set_maxDepenetrationVelocity");
+    static bool told;
+    if (!std::exchange(told, true)) logf("roads: cars are pushed apart softly %s", soften ? "ok" : "not possible");
+    std::erase_if(known, [](il::Held& h) {
+        if (il::alive(h.object)) return false;
+        h.set(nullptr);
+        return true;
+    });
+    for (Object* car : vehicles()) {
+        Object* body = il::get<Object*>(car, "Rb", nullptr);
+        if (!il::alive(body)) continue;
+        if (soften && std::none_of(known.begin(), known.end(), [&](auto& h) { return h.object == body; })) soften(body, 2.5f), known.emplace_back().set(body);
+        if (il::value(il::call(body, "get_isKinematic"), true) || il::value(il::call(car, "get_CurrentPlayerOccupancy"), 1) > 0) continue;
+        Vec3 v = il::value(il::call(body, "get_velocity"), Vec3{}), w = il::value(il::call(body, "get_angularVelocity"), Vec3{});
+        float along = std::hypot(v.x, v.z), spin = std::hypot(std::hypot(w.x, w.y), w.z);
+        if (v.y < 4 && along < 45 && spin < 4) continue;
+        static int count;
+        if (count++ < 20) logf("roads: a %s was flung, %.0f up, %.0f along, spin %.0f", il::text(il::get<Object*>(car, "vehicleCode", nullptr)).c_str(), v.y, along, spin);
+        v.y = std::min(v.y, 1.f);
+        if (along > 45) v.x *= 45 / along, v.z *= 45 / along;
+        if (spin > 2) w = w * (2 / spin);
+        il::call(body, "set_velocity", {&v}), il::call(body, "set_angularVelocity", {&w});
+    }
+}
+
 void tidy() {
     std::erase_if(left, [](il::Held& h) {
         bool there = il::alive(h.object);
-        if (there && (il::value(il::call(h.object, "get_IsOccupied"), true) || watcher(spotOf(h.object)) < 70 || !hidden(spotOf(h.object)))) return false;
-        if (there) il::call(h.object, "DestroyVehicle");
+        if (there && (occupied(h.object) || watcher(spotOf(h.object)) < 70 || !hidden(spotOf(h.object)))) return false;
+        if (there) {
+            bool empty = false;
+            if (il::value(il::call(h.object, "get_IsOccupied"), false)) il::call(h.object, "set_IsOccupied", {&empty});
+            il::call(h.object, "DestroyVehicle");
+        }
         h.set(nullptr);
         return true;
     });

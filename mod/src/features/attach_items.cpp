@@ -157,7 +157,7 @@ static Object* coated(Object* bare, const Layer& layer) {
 static bool setMaterials(Object* renderer, const std::vector<Object*>& materials) {
     Object* list = il::newArray(unity("Material"), materials.size());
     if (!list) return false;
-    for (size_t i = 0; i < materials.size(); i++) ((Object**)((char*)list + 0x20))[i] = materials[i];
+    for (size_t i = 0; i < materials.size(); i++) il::put(list, i, materials[i]);
     il::call(renderer, "set_sharedMaterials", {list});
     return true;
 }

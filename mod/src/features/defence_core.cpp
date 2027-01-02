@@ -10,9 +10,23 @@ static constexpr float unseenTime = 60, guardStop = 25;
 const Offer offers[gears] = {
     {"Alarm", "Warns a minute earlier and sounds a siren.", 1500},
     {"Reinforced door", "Raiders need much longer to get in.", 3500},
-    {"Guard", "Stands at the door and fights raiders. $200 a day.", 1000},
+    {"Guard", "Walks around the place and fights raiders.", 1000},
     {"Camera", "See the doors on your phone.", 1200},
+    {"Guard level", "Better weapons and vests for every guard here.", 2500},
 };
+static constexpr float training[gradeMost] = {0, 2500, 7000}, strength[gradeMost] = {150, 220, 320};
+static constexpr int wages[gradeMost] = {200, 300, 450};
+static int gradeIndex(int grade) { return std::clamp(grade, 1, gradeMost) - 1; }
+int wageOf(int grade) { return wages[gradeIndex(grade)]; }
+float healthOf(int grade) { return strength[gradeIndex(grade)]; }
+float priceOf(const Site& site, Gear gear) { return gear == Gear::Training ? training[gradeIndex(site.grade + 1)] : gear < Gear::Count ? offers[(int)gear].price : 0; }
+static std::string aDay(int grade) { return "$" + std::to_string(wageOf(grade)) + " a day each."; }
+std::string aboutGuards(int grade) { return "Walk around the place and fight raiders. " + aDay(grade); }
+std::string aboutTraining(int grade) {
+    static const char* armed[gradeMost] = {"knives and light vests", "pistols and vests", "assault rifles and heavy vests"};
+    int now = gradeIndex(grade);
+    return now + 1 < gradeMost ? std::string("Next: ") + armed[now + 1] + ". " + aDay(now + 2) : std::string("They have ") + armed[now] + ".";
+}
 const unsigned palette[colours] = {0xD94B4B, 0xE08A3C, 0xD9C04B, 0x5DB85A, 0x4BB8B0, 0x4C8DD9, 0x9A6BD9, 0xD96BA8};
 
 static unsigned mix(unsigned long long v) {
@@ -66,7 +80,7 @@ Answer start(State& s, Often often, const std::string& code, int strength, int m
     return {true, "Raid started"};
 }
 
-int power(const Site& site) { return (site.alarm ? 1 : 0) + (site.door ? 2 : 0) + (site.camera ? 1 : 0) + site.standing() * 2; }
+int power(const Site& site) { return (site.alarm ? 1 : 0) + (site.door ? 2 : 0) + (site.camera ? 1 : 0) + site.standing() * (1 + std::clamp(site.grade, 1, gradeMost)); }
 
 static int lotsFor(int strength, int luck, const Site& site) {
     int gap = strength * 2 + luck - power(site);
@@ -181,7 +195,7 @@ std::vector<Loss> losses(const std::vector<Stack>& stock, int lots, unsigned see
 }
 
 static int gearOf(const std::string& what) {
-    static const char* names[gears] = {"alarm", "door", "guard", "camera"};
+    static const char* names[gears] = {"alarm", "door", "guard", "camera", "training"};
     for (int i = 0; i < gears; i++)
         if (what == names[i]) return i;
     return -1;
@@ -193,10 +207,12 @@ Answer buy(State& s, const std::string& what, const std::string& code, float bal
     if (s.charge.number) return {false, "The last payment is still going through"};
     if (s.raid.active() && s.raid.site == code) return {false, "Not while a raid is on"};
     const Site site = siteOf(s, code) ? *siteOf(s, code) : Site{};
-    bool has[gears] = {site.alarm, site.door, site.guards >= guardsMost, site.camera};
-    if (has[g]) return {false, g == (int)Gear::Guard ? "No room for more guards" : "Already there"};
-    if (!(balance >= offers[g].price)) return {false, "Not enough money on the card"};
-    s.charge = {s.bill++, day, what, code, offers[g].price, balance};
+    bool has[gears] = {site.alarm, site.door, site.guards >= guardsMost, site.camera, site.grade >= gradeMost};
+    if (has[g]) return {false, g == (int)Gear::Guard ? "No room for more guards" : g == (int)Gear::Training ? "They cannot get any better" : "Already there"};
+    float price = priceOf(site, (Gear)g);
+    if (g == (int)Gear::Training && !site.guards) return {false, "Hire a guard first"};
+    if (!(balance >= price)) return {false, "Not enough money on the card"};
+    s.charge = {s.bill++, day, what, code, price, balance};
     return {true, "Paid. It is being set up"};
 }
 
@@ -213,6 +229,7 @@ bool paid(State& s) {
     if (g == (int)Gear::Door) site.door = true;
     if (g == (int)Gear::Camera) site.camera = true;
     if (g == (int)Gear::Guard) site.guards = std::min(guardsMost, site.guards + 1);
+    if (g == (int)Gear::Training) site.grade = std::min(gradeMost, site.grade + 1);
     return true;
 }
 
@@ -244,9 +261,11 @@ bool newDay(State& s, float balance, int day) {
     if (s.paidDay < 0 || !guardsAll(s)) return s.paidDay = day, false;
     if (day <= s.paidDay || s.charge.number) return false;
     for (auto& site : s.sites) site.down = 0;
-    float wages = (float)(guardsAll(s) * guardWage);
-    if (!(balance >= wages)) return sendAway(s), s.paidDay = day, false;
-    s.charge = {s.bill++, day, "wages", "", wages, balance};
+    int bill = 0;
+    for (auto& site : s.sites) bill += site.guards * wageOf(site.grade);
+    float price = (float)bill;
+    if (!(balance >= price)) return sendAway(s), s.paidDay = day, false;
+    s.charge = {s.bill++, day, "wages", "", price, balance};
     return true;
 }
 
@@ -305,7 +324,7 @@ std::string pack(const State& s, bool sharing) {
     out << header << ";head|" << s.seed << '|' << s.next << '|' << s.bill << '|' << due << '|' << s.rest << '|' << s.paidDay;
     out << ";count|" << s.held << '|' << s.alone << '|' << s.streak << '|' << s.hardest << '|' << s.robbed;
     out << ";crew|" << clean(cleanName(s.crew)) << '|' << s.colour;
-    for (auto& x : s.sites) out << ";site|" << clean(x.code) << '|' << x.alarm << '|' << x.door << '|' << x.camera << '|' << x.safehouse << '|' << x.guards << '|' << x.down;
+    for (auto& x : s.sites) out << ";site|" << clean(x.code) << '|' << x.alarm << '|' << x.door << '|' << x.camera << '|' << x.safehouse << '|' << x.guards << '|' << x.down << '|' << x.grade;
     for (auto& x : s.walls) out << ";wall|" << x;
     for (auto& x : s.shelves) out << ";shelf|" << x;
     if (const Charge& c = s.charge; c.number) out << ";charge|" << c.number << '|' << c.day << '|' << c.what << '|' << clean(c.site) << '|' << c.price << '|' << c.before;
@@ -337,7 +356,7 @@ static bool readPart(const std::vector<std::string>& f, State& s) {
     if (f[0] == "site" && f.size() >= 8 && !plain(f[1]).empty() && s.sites.size() < 32) {
         int guards = std::clamp(n(6), 0, guardsMost);
         Site& site = place(s, f[1]);
-        site.alarm = n(2), site.door = n(3), site.camera = n(4), site.safehouse = n(5), site.guards = guards, site.down = std::clamp(n(7), 0, guards);
+        site.alarm = n(2), site.door = n(3), site.camera = n(4), site.safehouse = n(5), site.guards = guards, site.down = std::clamp(n(7), 0, guards), site.grade = std::clamp(n(8), 1, gradeMost);
     }
     if (f[0] == "wall" && f.size() >= 2 && f[1].size() == 32 && s.walls.size() < 8) s.walls.push_back(f[1]);
     if (f[0] == "shelf" && f.size() >= 2 && f[1].size() == 32 && s.shelves.size() < 8) s.shelves.push_back(f[1]);

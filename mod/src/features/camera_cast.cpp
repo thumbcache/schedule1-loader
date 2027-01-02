@@ -20,12 +20,13 @@ static int layers(std::initializer_list<const char*> names) {
 }
 
 int maskOf(Solid kind) {
-    static int masks[4];
+    static int masks[5];
     if (!masks[0]) {
         masks[SolidView] = layers({"Default", "Terrain", "Door", "Glass", "Tile", "Vehicle", "Pallet", "VehicleObstacle"});
         masks[SolidBody] = masks[SolidView] | layers({"PlayerBlocker"});
         masks[SolidAim] = masks[SolidView] | layers({"NPC", "StoredItem", "Trash"});
-        masks[SolidLedge] = layers({"Default", "Terrain", "Tile", "Pallet"});
+        masks[SolidMark] = layers({"Default", "Terrain", "Door", "Tile"});
+        masks[SolidLedge] = layers({"Default", "Terrain", "Tile", "Pallet", "Vehicle"});
         logf("camera: layers %x, %x, %x, %x", masks[0], masks[1], masks[2], masks[3]);
     }
     return masks[kind];

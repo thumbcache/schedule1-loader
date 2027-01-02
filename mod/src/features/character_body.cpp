@@ -233,7 +233,7 @@ static void useProxies(Body& b, Object* mesh) {
     bool changed = false;
     for (size_t i = 0; i < count; i++)
         for (auto& bone : b.bones)
-            if (slots[i] && il::nativePtr(slots[i]) == il::nativePtr(bone.real.object)) slots[i] = bone.proxy.object, changed = true;
+            if (slots[i] && il::nativePtr(slots[i]) == il::nativePtr(bone.real.object)) il::put(bones, i, bone.proxy.object), changed = true;
     if (changed) il::call(mesh, "set_bones", {bones});
 }
 

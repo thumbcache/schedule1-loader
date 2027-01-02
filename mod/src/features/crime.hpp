@@ -17,6 +17,7 @@ struct Report {
 };
 
 void report(const Report& what);
+void reportAll(Report what, float reach);
 int stars();
 int bounty();
 void addBounty(int amount, const std::string& why);

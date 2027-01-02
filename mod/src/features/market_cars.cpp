@@ -96,6 +96,8 @@ static void adopt(Board& board, int day, float dt) {
     });
 }
 
+void stealCar(Board& board, Object* car, int day) { heat(board, guidOf(car), colourOf(car), day); }
+
 static bool sees(Object* officer, Object* player, Object* car, Vec3 at) {
     if (!il::value(il::call(officer, "get_IsConscious"), false) || !il::value(il::call(officer, "ShouldNoticeGeneralCrime", {player}), false)) return false;
     if (il::value(il::call(officer, "get_IgnorePlayers"), false)) return false;

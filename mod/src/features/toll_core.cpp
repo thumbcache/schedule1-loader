@@ -10,7 +10,7 @@ static float usable(float v, float most) { return std::isfinite(v) ? std::clamp(
 Group groupOf(Kind kind) {
     switch (kind) {
     case Kind::Beer: case Kind::Wine: case Kind::Spirit: case Kind::Cocktail: return Group::Alcohol;
-    case Kind::Ketamine: return Group::Downers;
+    case Kind::Ketamine: case Kind::Heroin: return Group::Downers;
     case Kind::Cocaine: case Kind::Meth: case Kind::Mdma: return Group::Uppers;
     case Kind::Lsd: case Kind::Mushroom: case Kind::Dmt: return Group::Psychedelics;
     default: return Group::Cannabis;
@@ -26,6 +26,7 @@ float unitsOf(const Dose& d) {
     case Kind::Spirit: return power / 0.85f;
     case Kind::Cocktail: return power * (d.way == Way::Shot ? 1.125f : 0.7f);
     case Kind::Vape: return power * 0.85f;
+    case Kind::Heroin: return power * 1.7f;
     case Kind::Edible: return power * 1.7f;
     case Kind::Weed:
     case Kind::Mdma: return power * 1.6f;
@@ -41,7 +42,7 @@ static Speed speedOf(const Dose& d) {
 
 struct Wear { float steady, share; };
 static constexpr Wear wears[groups] = {{0.012f, 0.0025f}, {0.004f, 0.006f}, {0.004f, 0.005f}, {0.003f, 0.004f}, {0.004f, 0.005f}};
-static constexpr float arrives[SpeedCount] = {14, 24, 65};
+static constexpr float arrives[SpeedCount] = {9, 15, 65};
 
 float Loads::coming(Group g) const {
     float sum = 0;
@@ -122,7 +123,7 @@ bool Loads::any() const {
     return ache > 0;
 }
 
-float Loads::drunk() const { return clamp01(std::pow(of(Group::Alcohol) / 9, 0.7f)); }
+float Loads::drunk() const { return clamp01(std::pow(of(Group::Alcohol) / 9, 0.55f)); }
 float Loads::hangover() const { return ache * ramp(of(Group::Alcohol), 2.2f, 1.2f); }
 
 Stage stageOf(float units) {
@@ -303,15 +304,15 @@ static float along(float v, std::initializer_list<std::pair<float, float>> line)
 }
 
 float weaveOf(const Loads& l, float t) {
-    float a = along(l.of(Group::Alcohol), {{1.5f, 0}, {2.2f, 0.03f}, {4.2f, 0.13f}, {6.9f, 0.27f}, {8.8f, 0.34f}});
+    float a = along(l.of(Group::Alcohol), {{1.25f, 0}, {2.2f, 0.07f}, {4.2f, 0.26f}, {6.9f, 0.5f}, {8.8f, 0.64f}});
     float d = ramp(l.of(Group::Downers), 0.8f, 4), u = ramp(l.of(Group::Uppers), 0.8f, 4), p = ramp(l.of(Group::Psychedelics), 0.8f, 4), c = ramp(l.of(Group::Cannabis), 0.8f, 4);
     float swing = std::sin(t * 0.83f + 1.1f * std::sin(t * 0.219f)) * 0.6f + std::sin(t * 1.37f + 0.8f * std::sin(t * 0.313f) + 2) * 0.4f;
     float lurch = std::sin(t * 0.531f + 1.7f * std::sin(t * 0.137f) + 4), step = clamp01((std::fabs(lurch) - 0.82f) / 0.18f);
     float sum = a * swing + ramp(a, 0.2f, 0.32f) * 0.2f * step * step * (3 - 2 * step) * (lurch < 0 ? -1 : 1);
-    sum += 0.16f * d * std::sin(t * 0.41f + 0.9f * std::sin(t * 0.171f) + 1);
-    sum += 0.075f * u * (std::sin(t * 5.7f + 1.3f * std::sin(t * 1.93f)) * 0.6f + std::sin(t * 9.1f + 1.1f * std::sin(t * 2.71f)) * 0.4f);
-    sum += 0.15f * p * std::sin(t * 0.29f + 0.7f * std::sin(t * 0.113f) + 3);
-    sum += 0.06f * c * std::sin(t * 0.37f + 0.6f * std::sin(t * 0.149f) + 5);
+    sum += 0.3f * d * std::sin(t * 0.41f + 0.9f * std::sin(t * 0.171f) + 1);
+    sum += 0.1f * u * (std::sin(t * 5.7f + 1.3f * std::sin(t * 1.93f)) * 0.6f + std::sin(t * 9.1f + 1.1f * std::sin(t * 2.71f)) * 0.4f);
+    sum += 0.28f * p * std::sin(t * 0.29f + 0.7f * std::sin(t * 0.113f) + 3);
+    sum += 0.12f * c * std::sin(t * 0.37f + 0.6f * std::sin(t * 0.149f) + 5);
     return sum;
 }
 

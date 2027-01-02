@@ -33,12 +33,19 @@ struct Place {
 
 bool parse(std::istream& in, Place& out);
 Spot toWorld(const Place& p, Spot local);
+float groundLimit(const Place& p, const Spot& world, float edge);
+float groundCut(const Place& p, const Spot& world);
 Spot toLocal(const Place& p, Spot world);
+struct Gap { Spot at; float yaw = 0, wide = 0, high = 0; };
+std::vector<Solid> carve(const Solid& wall, const std::vector<Gap>& gaps);
 Spot wayToLocal(const Place& p, Spot way);
 Turn turnOf(const Place& p);
 bool within(const std::vector<Spot>& outline, float u, float v);
 bool inStall(const Place& p, Spot local);
 bool stuck(const Place& p, Spot feet, Spot& better);
+
+inline constexpr size_t lampsLit = 8, lampsMost = 16;
+void glowing(const std::vector<Lamp>& lamps, Spot feet, float dt, std::vector<float>& levels);
 
 inline constexpr float plateHigh = 0.95f, plateWide = 0.15f;
 float plateMiss(const Target& t, Spot from, Spot way, float& distant);

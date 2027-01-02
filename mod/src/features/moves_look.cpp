@@ -1,10 +1,13 @@
 #include "moves_look.hpp"
 #include "camera.hpp"
 #include "camera_cast.hpp"
+#include "hands.hpp"
 #include "moves_math.hpp"
 #include "moves_options.hpp"
 #include "substances.hpp"
+#include <cmath>
 #include <map>
+#include <utility>
 
 namespace moves::look {
 using camera::put;
@@ -55,8 +58,8 @@ static void forget(Skeleton& s) {
     for (auto& b : s.bone) b.set(nullptr);
 }
 
-static Skeleton* bodyOf(Object* owner) {
-    Object* avatar = il::alive(owner) ? il::get<Object*>(owner, "Avatar", nullptr) : nullptr;
+static Skeleton* bodyOf(Object* owner, bool person = false) {
+    Object* avatar = !il::alive(owner) ? nullptr : person ? il::call(owner, "get_Avatar") : il::get<Object*>(owner, "Avatar", nullptr);
     if (!il::alive(avatar)) return nullptr;
     Skeleton& s = bodies[owner];
     bool whole = s.avatar.object == avatar && il::alive(s.root.object);
@@ -91,6 +94,28 @@ static void wear(Skeleton& s, const Figure& f, Place root, float amount) {
     curl(s, f.curl, std::min(f.arms[0], f.arms[1]) * amount);
 }
 
+struct Proof { il::Held hand; Place ours, before; float game = 0, after = 0, turned = 0; int frames = 0; bool fresh = false; };
+static Proof& proof = *new Proof;
+
+static Place placeOf(Object* t) { return {vec(t, "get_position"), quat(t, "get_rotation")}; }
+
+static void written(Skeleton& s) {
+    Object* hand = s.bone[RightHand].object;
+    if (proof.hand.object != hand) proof.hand.set(hand);
+    proof.ours = placeOf(hand), proof.game = std::max(proof.game, use::length(proof.ours.at - proof.before.at)), proof.fresh = true;
+}
+
+static void drawn() {
+    if (!std::exchange(proof.fresh, false) || !il::alive(proof.hand.object)) return;
+    Place now = placeOf(proof.hand.object);
+    Q turn = use::inverse(proof.ours.facing) * now.facing;
+    proof.after = std::max(proof.after, use::length(now.at - proof.ours.at));
+    proof.turned = std::max(proof.turned, 2 * std::acos(std::min(1.f, std::abs(turn.w))) / use::turnsToRadians);
+    if (++proof.frames != 90) return;
+    bool last = proof.after < 0.002f && proof.turned < 0.3f;
+    logf("moves: %s, we moved the hand up to %.2f m from the game's own pose, %.1f mm and %.2f degrees changed after us in %d pictures", last ? "our pose is the one you see" : "something writes after our pose", proof.game, proof.after * 1000, proof.turned, proof.frames);
+}
+
 static uint32_t seedFor(Object* owner) {
     uint32_t h = 2166136261u;
     for (unsigned char c : il::text(il::call(owner, "get_PlayerCode"))) h = (h ^ c) * 16777619u;
@@ -108,9 +133,7 @@ static Figure figureOf(Skeleton& s, const Doing& d) {
         return f;
     case Act::Climb: return climbing({d.rung, d.height, d.distance, 0.16f, s.climb, d.top});
     case Act::Vault:
-        f = vaulting(d.height, d.reach, d.risen, d.share, (Over)d.over);
-        f.hips.y -= std::min(d.dip * 0.6f, 0.4f), f.back.x += std::min(d.dip * 45, 35.f);
-        return f;
+        return d.window ? slipping(d.sill, d.beyond, d.share, d.over, d.ground) : vaulting(d.height, d.reach, d.risen, d.share, (Over)d.over);
     case Act::Work: return d.figure;
     default: return fallen(d.down, d.time);
     }
@@ -159,18 +182,26 @@ static void stride(Object* owner, Skeleton& s, bool busy) {
     wear(s, f, at, use::smooth(s.moving));
 }
 
+static Place leaving(Skeleton& s) {
+    Place now = standing(s), then = s.doing.root;
+    float gone = 1 - use::smooth(s.shown);
+    return {use::mix(then.at, now.at, gone), use::mix(then.facing, now.facing, gone)};
+}
+
 static void dressOne(Object* owner, Skeleton& s, const Doing& d) {
     stride(owner, s, d.act != Act::None);
     bool on = d.act != Act::None;
-    s.shown = std::clamp(s.shown + (on ? dt : -dt) / 0.16f, 0.f, 1.f);
+    s.shown = std::clamp(s.shown + (on ? dt / 0.16f : -dt / settling(s.last, s.doing.act == Act::Work || s.doing.act == Act::Slide)), 0.f, 1.f);
     bool worked = s.doing.act == Act::Work;
     if (s.shown <= 0) {
+        hands::off(s.avatar.object);
         if (worked && helper.hold) helper.hold(owner, s.doing.tool, {nullptr, nullptr}, 0);
         if (worked) s.doing = {};
         return;
     }
     if (on) s.last = figureOf(s, d), s.doing = d;
-    wear(s, s.last, on ? d.root : worked ? s.doing.root : standing(s), use::smooth(s.shown));
+    wear(s, s.last, on ? d.root : worked ? leaving(s) : standing(s), use::smooth(s.shown));
+    hands::wear(s.avatar.object, {s.bone[LeftHand].object, s.bone[RightHand].object}, {s.bone[LeftFore].object, s.bone[RightFore].object}, s.last, s.shown, dt);
     if (helper.hold && (worked || s.doing.act == Act::Work)) helper.hold(owner, s.doing.tool, {s.bone[LeftHand].object, s.bone[RightHand].object}, s.doing.act == Act::Work ? s.shown : 0);
     int bit = 1 << (int)s.doing.act;
     if (!(s.told & bit)) s.told |= bit, logf("moves: body pose %d shown", (int)s.doing.act);
@@ -298,13 +329,15 @@ static void officerLunge() {
     if (lungeTime < 0 || !il::alive(officer.object) || !il::alive(self.object)) return;
     lungeTime += dt;
     if (lungeTime > lungeLength + 0.3f) return void(lungeTime = -1);
-    Skeleton* s = bodyOf(officer.object);
+    Skeleton* s = bodyOf(officer.object, true);
     if (!s) return;
     Place at = standing(*s);
     V way = vec(transformOf(self.object), "get_position") - at.at;
     at.facing = camera::looking(flat(way));
     float fade = use::ramp(lungeTime, 0, 0.15f) * (1 - use::ramp(lungeTime, lungeLength, lungeLength + 0.3f));
-    wear(*s, lunging(lungeTime, {0, 0, use::length(flat(way))}), at, fade);
+    float far_ = use::length(flat(way));
+    at.at = at.at + use::unit(flat(way), {0, 0, 1}) * (std::clamp(far_ - 0.85f, 0.f, 0.7f) * use::ramp(lungeTime, 0.1f, lungeLength));
+    wear(*s, lunging(lungeTime, {0, 0, far_}), at, fade);
 }
 
 static void dress() {
@@ -312,7 +345,10 @@ static void dress() {
     if (Skeleton* s = riding(self.object) ? nullptr : bodyOf(self.object)) {
         const Doing& d = doing();
         if (d.act == Act::Climb) settle(*s, std::abs(d.lean) > 0.2f);
+        bool work = d.act == Act::Work;
+        if (work) proof.before = placeOf(s->bone[RightHand].object);
         dressOne(self.object, *s, d);
+        if (work && s->shown >= 1) written(*s);
     }
     others();
     officerLunge();
@@ -323,16 +359,18 @@ void prepare(const Frame& f) {
     self.set(f.player);
     dt = f.paused ? 0 : f.dt;
     if (seen != f.player) seen = f.player, ladders.clear(), findLadders();
-    camera::beforeDraw(dress);
+    camera::beforeDraw(dress, drawn);
 }
 
 void lunge(Object* who, float seconds) { officer.set(who), lungeTime = 0, lungeLength = seconds; }
 
 void leave() {
+    hands::clear();
     for (auto& [owner, s] : bodies) forget(s);
     for (auto& r : ladders) r.ladder.set(nullptr);
     bodies.clear(), ladders.clear();
-    self.set(nullptr), officer.set(nullptr);
+    self.set(nullptr), officer.set(nullptr), proof.hand.set(nullptr);
+    proof.fresh = false, proof.frames = 0, proof.game = proof.after = proof.turned = 0;
     lungeTime = -1, seen = nullptr;
 }
 }

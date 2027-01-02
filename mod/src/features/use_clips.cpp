@@ -181,6 +181,7 @@ static void joint(V mouth, float t, Scene& s) {
     s.exhale = pulse(t, 4.6f, 5.0f, 6.0f);
     lighter(t, (Place{atLips, yz(across(V{0, 1, 0}, unit(mouthAim)), mouthAim)} * Place{{0, 0, 0.0093f}, {}}).at, s);
     float hack = cough(t, 5.7f);
+    s.exhale = std::max(s.exhale, 0.7f * hack);
     s.view = {-2.5f * clamp01(draw) - 5 * pulse(t, 4.3f, 5.0f, 5.7f) + 3.2f * hack, 0.8f * hack, 1.2f * hack};
 }
 
@@ -443,7 +444,7 @@ static Vessel vesselOf(Model m) {
     case Bottle: return {0.2285f, 0.074f, 0.0107f, 0.010f, 104, true, 50, 20, 10};
     case Can: return {0.1215f, 0.058f, 0.0113f, 0.0268f, 66, true, 50, 20, 10};
     case WineGlass: return {0.2020f, 0.050f, 0.0010f, 0.030f, 66, false, 108, 58, 0};
-    case ShotGlass: return {0.0610f, 0.031f, 0.0102f, 0.024f, 118, false, 70, 30, 20};
+    case ShotGlass: return {0.0610f, 0.026f, 0.0102f, 0.024f, 88, false, 70, 30, 20};
     case Liquor: return {0.2570f, 0.085f, 0.0144f, 0.012f, 98, false, 50, 20, 0};
     default: return {0.0890f, 0.043f, 0.0124f, 0.0385f, 74, false, 50, 20, 10};
     }
@@ -500,7 +501,7 @@ static void drink(const Look& l, float t, Scene& s) {
     if (v.sealed) opening(l.model, body, t, s);
     float burn = l.model == ShotGlass || l.model == Liquor ? 1.f : 0.25f, end = shot ? 1.9f : 3.2f + d;
     float wince = burn * pulse(t, end - 0.05f, end + 0.2f, end + 1.1f);
-    s.view = {-(shot ? 17.f : 11.f) * lift + 4 * wince, wince * 1.6f * std::sin(t * 23), wince * (3 + 1.2f * std::sin(t * 29))};
+    s.view = {-(shot ? 24.f : 11.f) * lift + 4 * wince, wince * 1.6f * std::sin(t * 23), wince * (3 + 1.2f * std::sin(t * 29))};
     if (!shot) s.view.x += -0.8f * lift * std::sin(t * 9);
 }
 
@@ -595,6 +596,7 @@ static void smoked(const Look& l, const Clip& clip, float t, Scene& s) {
     }
     headBack(s, 0.35f * pulse(t, out - 0.2f, out + 0.5f, out + 1.5f), 34);
     float hack = cough(t, out + 0.9f);
+    s.exhale = std::max(s.exhale, 0.65f * hack);
     s.view = s.view + V{3.5f, 1.2f, -1.5f} * hack;
     if (l.way != Way::Bong) carry(s, V{0.012f, -0.016f, 0.004f} * idle + V{0, -0.003f, 0} * hack, around(V{1, 0, 0}, 12 * idle));
 }

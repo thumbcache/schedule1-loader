@@ -1,12 +1,14 @@
 #include "glass_break.hpp"
 #include "glass_sound.hpp"
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 namespace panes {
-static constexpr int kinds = (int)Noise::Count, takes = 3, sources = 12;
+static constexpr int kinds = (int)Noise::Count, takes = 5, sources = 16;
 static il::Held clips[kinds][takes];
 static il::Held voicesHeld[sources];
-static il::Held real;
+static il::Held real, bottles[3];
 static bool made, usable;
 
 static Object* clipOf(const std::vector<float>& wave, const char* name) {
@@ -25,6 +27,20 @@ static Object* clipOf(const std::vector<float>& wave, const char* name) {
     return clip;
 }
 
+static std::vector<float> recorded(const char* name, int take) {
+    std::ifstream in(std::filesystem::path(gameDir()) / L"leet-assets" / L"glass" / (std::string(name) + "_" + std::to_string(take) + ".snd"), std::ios::binary);
+    char mark[4] = {};
+    uint32_t rate = 0, count = 0;
+    in.read(mark, 4), in.read((char*)&rate, 4), in.read((char*)&count, 4);
+    if (!in || memcmp(mark, "LSND", 4) || rate != soundRate || count < 1000 || count > 400000) return {};
+    std::vector<int16_t> data(count);
+    in.read((char*)data.data(), (std::streamsize)count * 2);
+    if (!in) return {};
+    std::vector<float> out(count);
+    for (uint32_t i = 0; i < count; i++) out[i] = data[i] / 32768.f;
+    return out;
+}
+
 static Object* fromGame(const char* name) {
     Object* found = il::callStatic(engineClass("Resources"), "FindObjectsOfTypeAll", {il::typeOf(engineClass("AudioClip"))}, "Type");
     for (Object* clip : il::array(found))
@@ -38,9 +54,16 @@ void warm() {
     usable = true;
     using Maker = std::vector<float> (*)(uint32_t);
     static constexpr Maker makers[kinds] = {holeSound, crackSound, smallSound, bigSound, fallSound, crunchSound, knockSound, splinterSound, thumpSound, ripSound};
+    static const char* files[] = {"hole", "crack", "small", "big", "fall", "crunch"};
+    int found = 0;
     for (int k = 0; k < kinds; k++)
-        for (int i = 0; i < takes; i++) clips[k][i].set(clipOf(makers[k](11 + 13 * k + i), "leet glass"));
+        for (int i = 0; i < takes; i++) {
+            auto wave = k < (int)std::size(files) ? recorded(files[k], i) : std::vector<float>{};
+            found += !wave.empty();
+            clips[k][i].set(clipOf(wave.empty() ? makers[k](11 + 13 * k + i) : wave, "leet glass"));
+        }
     real.set(fromGame("Car_Medium_Light_Smash_Glass_01"));
+    for (int i = 0; i < 3; i++) bottles[i].set(fromGame(("Glass_Bottle_Impact_Hit_And_Bounce_0" + std::to_string(i + 2)).c_str()));
     bool ours = true;
     for (auto& kind : clips)
         for (auto& clip : kind) ours &= il::alive(clip.object);
@@ -52,7 +75,7 @@ void warm() {
             usable &= il::alive(clip);
         }
     }
-    logf("glass: sounds %s, recording %s", !usable ? "failed, glass breaks silently" : ours ? "ok" : "from the game", il::alive(real.object) ? "ok" : "not loaded");
+    logf("glass: sounds %s, %d recordings, car glass %s", !usable ? "failed, glass breaks silently" : ours ? "ok" : "from the game", found, il::alive(real.object) ? "ok" : "not loaded");
 }
 
 static Object* voice(int index) {
@@ -98,9 +121,10 @@ void play(Noise noise, Vec3 at, float loud, float size) {
     warm();
     if (!usable) return;
     turn++;
-    float pitch = (0.93f + 0.035f * (turn * 7 % 5)) * std::clamp(1.18f - 0.16f * size, 0.78f, 1.2f);
-    sound(clips[kind][turn % takes].object, at, loud, pitch);
-    if ((noise == Noise::Small || noise == Noise::Big) && il::alive(real.object)) sound(real.object, at, loud * 0.6f, pitch * 1.08f);
+    bool bottle = noise == Noise::Small && size < 0.4f;
+    float pitch = (0.96f + 0.02f * (turn * 7 % 5)) * std::clamp(1.06f - 0.06f * size, 0.94f, 1.06f);
+    Object* clip = bottle && il::alive(bottles[turn % 3].object) ? bottles[turn % 3].object : clips[kind][turn % takes].object;
+    sound(clip, at, loud, pitch);
 }
 
 void quiet() {

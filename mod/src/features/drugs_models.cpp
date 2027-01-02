@@ -67,8 +67,13 @@ static Tint tintOf(const Look& look) {
     static const Tint edible[] = {{0.80f, 0.10f, 0.12f}, {1, 0.50f, 0.22f}, {0.20f, 0.62f, 0.20f}, {0.48f, 0.16f, 0.62f}, {0.28f, 0.15f, 0.08f}, {0.28f, 0.15f, 0.08f}, {0.95f, 0.62f, 0.74f}, {0.82f, 0.57f, 0.31f}};
     static const Tint vape[] = {{0.045f, 0.045f, 0.05f}, {0.74f, 0.75f, 0.77f}, {0.85f, 0.62f, 0.25f}, {0.86f, 0.45f, 0.50f}, {0.10f, 0.25f, 0.62f}, {0.10f, 0.42f, 0.27f}, {0.36f, 0.17f, 0.58f}, {0.93f, 0.93f, 0.92f}};
     static const Tint paper[] = {{0.98f, 0.63f, 0.18f}, {0.16f, 0.47f, 0.52f}, {0.60f, 0.45f, 0.45f}, {0.13f, 0.15f, 0.36f}, {0.98f, 0.77f, 0.27f}, {0.33f, 0.64f, 0.75f}, {0.91f, 0.64f, 0.75f}, {0.49f, 0.68f, 0.52f}};
+    static const Tint coke[] = {{0.97f, 0.50f, 0.68f}, {0.42f, 0.67f, 0.95f}, {0.52f, 0.86f, 0.62f}, {0.66f, 0.47f, 0.87f}, {0.88f, 0.27f, 0.25f}, {0.10f, 0.10f, 0.11f}};
+    static const Tint heroin[] = {{0.055f, 0.034f, 0.022f}, {0.55f, 0.39f, 0.25f}, {0.93f, 0.91f, 0.86f}};
     int i = std::max(look.art, 0);
     switch (look.family) {
+    case Family::Coke: return coke[std::min(i, 5)];
+    case Family::Heroin: return heroin[std::min(i, 2)];
+    case Family::Crack: return {0.93f, 0.86f, 0.68f};
     case Family::Hash: return hash[i & 3];
     case Family::Ketamine: return ketamine[i & 3];
     case Family::Dmt: return dmt[i & 3];
@@ -97,6 +102,9 @@ static std::vector<Paint> paintsOf(const Look& look, const Tint& t) {
         return {{"drugs/hash_stamp.jpg", t.r, t.g, t.b, 0, 0.42f}, {"drugs/hash.jpg", t.r, t.g, t.b, 0, 0.42f}};
     case Family::Edible: return ediblePaints(look, t);
     case Family::Vape: return {{"", t.r, t.g, t.b, look.art > 0 && look.art < 4 ? 0.6f : 0.f, 0.6f}, {"", 0.72f, 0.72f, 0.74f, 0.9f, 0.7f}, {"", 0.83f, 0.47f, 0.08f, 0, 0.93f}, {"", 0.03f, 0.03f, 0.032f, 0, 0.5f}};
+    case Family::Coke: return {{"drugs/powder.jpg", t.r, t.g, t.b, 0, 0}};
+    case Family::Heroin: return {look.art ? Paint{"drugs/powder.jpg", t.r, t.g, t.b, 0, 0} : Paint{"", t.r, t.g, t.b, 0, 0.86f}};
+    case Family::Crack: return {{"drugs/powder.jpg", t.r, t.g, t.b, 0, 0.22f}};
     default: return {{"drugs/crystal.jpg", t.r, t.g, t.b, 0, look.family == Family::Dmt ? 0.55f : 0.62f}};
     }
 }
@@ -110,6 +118,9 @@ static std::string meshOf(const Look& look) {
     case Family::Dmt: return "drugs/dmt";
     case Family::Vape: return "drugs/vape";
     case Family::Edible: return look.art < 4 ? std::string("drugs/") + variant(look).id : "drugs/brownie";
+    case Family::Coke: return "drugs/powder";
+    case Family::Heroin: return look.art ? "drugs/powder" : "drugs/tar";
+    case Family::Crack: return "drugs/rock";
     default: return "drugs/ketamine";
     }
 }

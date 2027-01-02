@@ -85,7 +85,7 @@ static void grow(Object* vehicle) {
     }
     Object* array = il::newArray(type, most);
     if (!array) return;
-    memcpy((char*)array + 0x20, seats.data(), most * sizeof(Object*));
+    memcpy((char*)array + 0x20, seats.data(), most * sizeof(Object*)), il::stored(array, most * sizeof(Object*));
     il::setRef(vehicle, "Seats", array);
     static bool told;
     if (!told) told = true, logf("cars: room for two more in %s", code.c_str());

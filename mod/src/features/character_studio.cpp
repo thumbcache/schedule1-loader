@@ -94,6 +94,7 @@ static Object* outfitOf(Object* player) {
     int count = 0;
     for (Object* o : worn)
         if (Packed p; trying ? clothingFrom(o, p) : packedFrom(o, p)) ((Packed*)((char*)all + 0x20))[count++] = p;
+    il::stored(all, count * sizeof(Packed));
     return count == (int)worn.size() ? outfit : nullptr;
 }
 

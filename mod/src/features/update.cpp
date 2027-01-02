@@ -158,7 +158,28 @@ static float paragraph(float x, float y, float wide, const std::string& text, fl
     return y;
 }
 
+static std::atomic<bool> greet{false};
+static void thanks() {
+    static float age;
+    constexpr float most = 8;
+    if (!greet && !servers::atMenu()) return;
+    if (age >= most) return;
+    age += std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    float in = std::clamp(age / 0.5f, 0.f, 1.f), out = std::clamp((most - age) / 1.2f, 0.f, 1.f), t = in * out;
+    const char* line = "Thanks for using leet loader and supporting us";
+    ImVec2 text = measure(line, 18), size{text.x + 56 * G, 52 * G}, screen = ImGui::GetIO().DisplaySize, at{std::floor((screen.x - size.x) / 2), std::floor(44 * G - (1 - in) * 24 * G)};
+    ImGui::SetNextWindowPos(at), ImGui::SetNextWindowSize(size);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(t, 0.01f));
+    if (ImGui::Begin("thanks", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing)) {
+        ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + size.x, at.y + size.y}, tone(0, 0.784f), 6 * G);
+        write({at.x + 28 * G, at.y + size.y / 2}, line, 18, tone(0xFFFFFF));
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 static void draw() {
+    thanks();
     static float t;
     if (!shown && t == 0) return;
     t += ((shown ? 1.f : 0.f) - t) * std::min(1.f, ImGui::GetIO().DeltaTime * 13);
@@ -193,6 +214,7 @@ static void draw() {
 
 static void demo() {
     static bool given;
+    if (GetEnvironmentVariableA("LEET_THANKS", nullptr, 0)) greet = true;
     if (given || !GetEnvironmentVariableA("LEET_UPDATE", nullptr, 0)) return;
     given = true;
     std::lock_guard g(lock);

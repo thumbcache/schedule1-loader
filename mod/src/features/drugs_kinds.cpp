@@ -32,6 +32,13 @@ static const std::vector<Kind>& kinds() {
             {"gold", "gold", "Gold Pen", "Lucky Pen"}, {"rose", "rose", "Rose Pen", "Blush Pen"},
             {"blue", "blue", "Blue Pen", "Ocean Pen"}, {"green", "green", "Green Pen", "Forest Pen"},
             {"violet", "violet", "Violet Pen", "Velvet Pen"}, {"white", "white", "White Pen", "Cloud Pen"}}},
+        {Family::Coke, "leet_coke_", "coke_", "Cocaine dyed and pressed again, ", "Fast, loud and over too soon.", {
+            {"pink", "pink", "Pink Cocaine", "Flamingo"}, {"blue", "blue", "Blue Cocaine", "Blue Monday"},
+            {"green", "mint green", "Green Cocaine", "Fresh Mint"}, {"purple", "purple", "Purple Cocaine", "Ultraviolet"},
+            {"red", "red", "Red Cocaine", "Red Alert"}, {"black", "black", "Black Cocaine", "Coal Dust"}}},
+        {Family::Heroin, "leet_heroin_", "heroin_", "Heroin, ", "Warm, slow and heavy. Too much stops your breathing, so keep naloxone close.", {
+            {"tar", "black tar", "Black Tar Heroin", "Roof Tar"}, {"brown", "brown powder", "Brown Heroin", "Brown Sugar"}, {"white", "white powder", "White Heroin", "White Lotus"}}},
+        {Family::Crack, "leet_crack_", "crack_", "Cocaine cooked into ", "Hits at once and is gone in minutes.", {{"rock", "pale yellow rocks", "Crack Rocks", "Hard Candy"}}},
     };
     return all;
 }
@@ -45,6 +52,10 @@ static const std::vector<Rule>& rules() {
         {0, "caloriedense", "banana", Family::Edible, 0},
         {0, "caloriedense", "megabean", Family::Edible, 4},
         {0, "brighteyed", "mouthwash", Family::Vape},
+        {2, "", "donut", Family::Coke, 0}, {2, "", "energydrink", Family::Coke, 1}, {2, "", "cuke", Family::Coke, 2},
+        {2, "", "iodine", Family::Coke, 3}, {2, "", "chili", Family::Coke, 4}, {2, "", "motoroil", Family::Coke, 5},
+        {2, "", "gasoline", Family::Heroin, 0}, {2, "", "flumedicine", Family::Heroin, 1}, {2, "", "viagor", Family::Heroin, 2},
+        {2, "", "battery", Family::Crack},
     };
     return all;
 }
@@ -88,9 +99,11 @@ static Object* knownOutput(const std::string& product, const std::string& mixer)
 }
 
 Look entered(const std::string& product, const std::string& mixer, bool always) {
-    auto rule = std::find_if(rules().begin(), rules().end(), [&](const Rule& r) { return mixer == r.mixer; });
-    Object* definition = rule == rules().end() ? nullptr : weapons::findDefinition(product);
-    if (!definition || il::value(il::call(definition, "get_DrugType"), -1) != rule->type || !(rule->effect ? hasEffect(definition, rule->effect) : strain(product))) return {};
+    if (std::none_of(rules().begin(), rules().end(), [&](const Rule& r) { return mixer == r.mixer; })) return {};
+    Object* definition = weapons::findDefinition(product);
+    int type = definition ? il::value(il::call(definition, "get_DrugType"), -1) : -1;
+    auto rule = std::find_if(rules().begin(), rules().end(), [&](const Rule& r) { return mixer == r.mixer && type == r.type; });
+    if (!definition || rule == rules().end() || !(!rule->effect ? strain(product) : !*rule->effect || hasEffect(definition, rule->effect))) return {};
     if (Object* output = knownOutput(product, mixer); il::alive(output)) return lookOf(idOf(output));
     return always || newDrugsOn() ? Look{rule->family, rule->art} : Look{};
 }

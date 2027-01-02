@@ -1,4 +1,5 @@
 #include "glass_break.hpp"
+#include <utility>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -116,8 +117,18 @@ bool parse(const std::vector<char>& file, Data& out) {
     return r.ok && r.at == r.end;
 }
 
+static Data& store();
 const Data& data() {
-    static const Data loaded = [] {
+    return store();
+}
+
+void letThrough(const std::vector<std::pair<int, int>>& panes) {
+    for (auto [g, k] : panes)
+        if (g >= 0 && g < (int)store().groups.size() && k >= 0 && k < (int)store().groups[g].panes.size()) store().groups[g].panes[k].flags |= Open;
+}
+
+static Data& store() {
+    static Data loaded = [] {
         Data d;
         std::ifstream in(std::filesystem::path(gameDir()) / L"leet-assets" / L"glass" / L"windows.bin", std::ios::binary);
         std::vector<char> file((std::istreambuf_iterator<char>(in)), {});

@@ -15,8 +15,8 @@ struct Place {
     Spot at;
     std::string name;
     int wealth = 10;
-    bool someone = false, driver = false, slow = true, open = false;
-    int reach = 0, touch = 0;
+    bool someone = false, driver = false, slow = true, open = false, seated = false;
+    int reach = 0, touch = 0, side = 0;
     Spot hand{}, out{};
 };
 struct Search {

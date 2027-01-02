@@ -117,7 +117,7 @@ static void drift(const Frame& f, float yaw, float pitch) {
     bool look = !f.covered && !f.paused && flag(f.camera, "<CanLook>k__BackingField") && !flag(f.camera, "<transformOverriden>k__BackingField") && !flag(f.camera, "<FreeCamEnabled>k__BackingField") &&
                 !flag(f.camera, "<ViewingAvatar>k__BackingField") && !game::focusing(f.camera) && il::get<int>(f.camera, "<CameraMode>k__BackingField", 0) == 0;
     if (!look) return;
-    float most = 4 * f.dt, dy = std::clamp(yaw - did.yaw, -most, most), dp = std::clamp(pitch - did.pitch, -most, most);
+    float most = 7 * f.dt, dy = std::clamp(yaw - did.yaw, -most, most), dp = std::clamp(pitch - did.pitch, -most, most);
     if (std::fabs(dy) + std::fabs(dp) < 0.0002f) return;
     Object *eye = transformOf(f.camera), *body = transformOf(f.player);
     if (!eye || !body) return;
@@ -254,7 +254,7 @@ static void settings() {
 struct Scene { const char* name; Kind kind; float power; };
 static const Scene scenes[] = {
     {"weed", Kind::Weed, 1}, {"hash", Kind::Hash, 1}, {"cocaine", Kind::Cocaine, 1}, {"meth", Kind::Meth, 1}, {"mdma", Kind::Mdma, 1}, {"mushroom", Kind::Mushroom, 1},
-    {"lsd", Kind::Lsd, 1}, {"ketamine", Kind::Ketamine, 1}, {"dmt", Kind::Dmt, 1}, {"drunk", Kind::Spirit, 1}};
+    {"lsd", Kind::Lsd, 1}, {"ketamine", Kind::Ketamine, 1}, {"heroin", Kind::Heroin, 1}, {"dmt", Kind::Dmt, 1}, {"drunk", Kind::Spirit, 1}};
 
 static void startDemo() {
     static std::string wanted;

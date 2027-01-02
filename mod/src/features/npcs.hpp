@@ -9,7 +9,7 @@ struct Object;
 namespace npcs {
 using Id = uint32_t;
 
-enum class Look { Any, Casual, Worker, Office, Party, Street, Tough, Crew1, Crew2, Crew3, Masked1, Masked2, Masked3, Count };
+enum class Look { Any, Casual, Worker, Office, Party, Street, Tough, Crew1, Crew2, Crew3, Masked1, Masked2, Masked3, Guard1, Guard2, Guard3, Swat, Courier, Medic, Cash, Count };
 enum class Sex { Any, Male, Female };
 enum class End { Killed, KnockedOut, Removed };
 
@@ -40,6 +40,13 @@ Object* object(Id id);
 bool talk(Id id, const std::string& line, const std::vector<Choice>& choices = {});
 void silence(Id id);
 bool say(Id id, const std::string& line, float seconds = 4);
+
+enum class Kind { Game, Passer, Busy };
+Kind kindOf(Object* npc);
+bool holdUp(Object* npc, float seconds);
+bool sendOff(Object* npc, Vec3 to);
+std::vector<Object*> wearing(Look look);
+bool doorway(Vec3 around, float least, float most, Vec3& at);
 
 bool addChoice(Object* npc, const std::string& text);
 bool choicePicked(Object* npc);

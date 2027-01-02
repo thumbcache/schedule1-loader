@@ -285,7 +285,7 @@ struct Builder {
 
     Object* arrayOf(Class* type, const std::vector<Object*>& items) {
         Object* a = il::newArray(type, items.size());
-        if (a) memcpy((char*)a + 0x20, items.data(), items.size() * sizeof(Object*));
+        for (size_t i = 0; a && i < items.size(); i++) il::put(a, i, items[i]);
         for (Object* o : items) s.kept.emplace_back().set(o);
         return a;
     }
@@ -590,6 +590,7 @@ void undress(Skin& s) {
 }
 
 const Design* designOf(const Skin& s) { return s.design; }
+Object* bodyOf(const Skin& s) { return s.level.empty() ? nullptr : s.level[0].object; }
 Object* vehicleOf(const Skin& s) { return s.vehicle.object; }
 float raisedOf(const Skin& s) { return s.raised; }
 float steerOf(const Skin& s) { return s.steer; }

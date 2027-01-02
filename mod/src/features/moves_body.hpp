@@ -19,6 +19,8 @@ struct Figure {
     V back, look;
     Limb hand[2], foot[2];
     float curl = 20;
+    int grasp[2] = {0, 0};
+    float grasped[2] = {1, 1};
     float arms[2] = {1, 1}, trunk = 1, legs = 1;
 };
 struct Body {
@@ -35,6 +37,8 @@ extern const Sizes sizes;
 
 Body build(const Figure& f);
 V boneAt(const Body& b, Bone bone);
+Figure within(Figure f);
+Figure loosened(Figure f, float most = 55);
 Q handOn(V rungAlong, V palm);
 Q footOn(V toe, V up);
 }

@@ -1,5 +1,8 @@
+#include "wreck.hpp"
 #include "cars.hpp"
 #include "damage_core.hpp"
+#include "exhaust.hpp"
+#include "sparks.hpp"
 #include "garage.hpp"
 #include <algorithm>
 #include <cmath>
@@ -22,8 +25,26 @@ static float strengthOf(Object* vehicle, Object* collision) {
     return damage::felt(along, massOf(il::get<Object*>(vehicle, "Rb", nullptr)), il::alive(other) ? std::max(massOf(other), 0.1f) : 0);
 }
 
+static void crash(Object* self, Object* collision) {
+    static DWORD last;
+    if (GetTickCount() - last < 120) return;
+    float hard = std::fabs(strengthOf(self, collision));
+    if (hard < 2.2f) return;
+    last = GetTickCount();
+    Object* contacts = il::call(collision, "get_contacts");
+    if (!contacts || !*(size_t*)((char*)contacts + 0x18)) return;
+    const float *at = (const float*)((char*)contacts + 0x20), *out = at + 3;
+    Vec3 speed = il::value(il::call(collision, "get_relativeVelocity"), Vec3{});
+    wreck::hit(self, at, out, hard);
+    float much = std::min(1.f, hard / 12);
+    bool ground = std::fabs(out[1]) > 0.8f;
+    sparks::burst({at[0], at[1], at[2]}, {out[0] - speed.x * 0.06f, out[1] + 0.35f, out[2] - speed.z * 0.06f}, (int)((ground ? 8 : 14) + 46 * much));
+    exhaust::dust(at[0], at[1], at[2], out[0], out[1] + 0.3f, out[2], 0.3f + 0.7f * much);
+}
+
 static void onHit(Object* self, Object* collision, Method* m) {
     static DWORD last;
+    if (collision) crash(self, collision);
     if (rulesNow().damage && collision && il::get<bool>(self, "<LocalPlayerIsDriver>k__BackingField", false) && GetTickCount() - last > 500) {
         float change = strengthOf(self, collision);
         if (hurt(change) > 0) last = GetTickCount(), struck(self, change);

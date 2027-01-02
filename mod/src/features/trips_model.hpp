@@ -50,7 +50,7 @@ public:
 
 private:
     std::vector<Hit> hits;
-    float blackout = 0, blackRest = 0, clock = 0;
+    float blackout = 0, blackRest = 0, clock = 0, rush = 0;
 };
 void warn(Screen& screen, Body& body, const toll::Signs& signs, float strength, bool gentle);
 }

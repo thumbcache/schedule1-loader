@@ -1,5 +1,6 @@
 #include "models.hpp"
 #include "il2cpp.hpp"
+#include "packed_core.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -45,7 +46,7 @@ static std::vector<char> readFile(const std::string& file) {
     std::vector<char> data(size);
     std::ifstream in(path, std::ios::binary);
     if (!in.read(data.data(), (std::streamsize)size)) data.clear();
-    return data;
+    return packed::open(std::move(data), maxBytes);
 }
 
 static Object* arrayOf(Class* element, size_t count, const void* data, size_t bytes) {
@@ -255,9 +256,9 @@ Object* material(Object* donor, const std::string& textureFile, float r, float g
     return made;
 }
 
-Object* detailed(Object* donor, const std::string& baseFile, const std::string& normalFile, const std::string& maskFile) {
-    char tail[32];
-    snprintf(tail, sizeof tail, " %p", il::nativePtr(donor));
+Object* detailed(Object* donor, const std::string& baseFile, const std::string& normalFile, const std::string& maskFile, float r, float g, float b) {
+    char tail[64];
+    snprintf(tail, sizeof tail, " %.3f %.3f %.3f %p", r, g, b, il::nativePtr(donor));
     std::string key = "detailed " + baseFile + "|" + normalFile + "|" + maskFile + tail;
     bool known;
     if (Object* o = cached(key, known); known) return o;
@@ -267,7 +268,7 @@ Object* detailed(Object* donor, const std::string& baseFile, const std::string& 
     Object* normal = dataTexture(normalFile);
     Object* mask = dataTexture(maskFile);
     setMap(made, "_BaseMap", texture(baseFile));
-    setColor(made, 1, 1, 1);
+    setColor(made, r, g, b);
     setNumber(made, "_Metallic", 0.4f);
     setNumber(made, "_Smoothness", mask ? 1.f : 0.45f);
     setNumber(made, "_SmoothnessTextureChannel", 0);
@@ -313,16 +314,17 @@ void keep(Object* o) {
 }
 
 Object* attach(Object* parent, const std::string& name, Object* mesh, const std::vector<Object*>& materials, int layer) {
-    if (!il::alive(parent) || !il::alive(mesh) || materials.empty()) return nullptr;
+    if ((parent && !il::alive(parent)) || !il::alive(mesh) || materials.empty()) return nullptr;
     Object* made = il::create(engineClass("GameObject"));
     bool ok = false, world = false;
     il::call(made, ".ctor", {il::str(name)}, "String", &ok);
     if (!ok) return nullptr;
     il::call(made, "set_layer", {&layer});
-    il::call(il::call(made, "get_transform"), "SetParent", {parent, &world}, "Transform,Boolean");
+    if (parent) il::call(il::call(made, "get_transform"), "SetParent", {parent, &world}, "Transform,Boolean");
     Object* filter = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshFilter"))}, "Type");
     Object* renderer = il::call(made, "AddComponent", {il::typeOf(engineClass("MeshRenderer"))}, "Type");
     Object* list = arrayOf(engineClass("Material"), materials.size(), materials.data(), materials.size() * sizeof(Object*));
+    if (list) il::stored(list, materials.size() * sizeof(Object*));
     if (!il::alive(filter) || !il::alive(renderer) || !list) {
         il::callStatic(engineClass("Object"), "Destroy", {made}, "Object");
         return nullptr;

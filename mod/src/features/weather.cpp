@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include "il2cpp.hpp"
 #include "module.hpp"
+#include "seasons.hpp"
 #include "style.hpp"
 #include "weather_core.hpp"
 #include <algorithm>
@@ -17,7 +18,7 @@ static std::string today;
 static std::map<std::string, float>& own = *new std::map<std::string, float>;
 static il::Held manager;
 static bool begun;
-static int applied = -1;
+static int applied = -1, inSeason = -2;
 
 static std::filesystem::path file() { return std::filesystem::path(gameDir()) / L"leet-weather.ini"; }
 static void load() {
@@ -37,32 +38,34 @@ static bool find() {
     return manager.object != nullptr;
 }
 
-static int weigh(Mix m) {
+static int weigh(Mix m, int season) {
     int count = 0;
     for (Object* entry : il::list(il::get<Object*>(manager.object, "_dailyWeatherSequences", nullptr))) {
         std::string id = entry ? idOf(il::get<Object*>(entry, "Sequence", nullptr)) : "";
         if (!daily(id)) continue;
         float base = own.try_emplace(id, il::get<float>(entry, "Weight", 1.f)).first->second;
-        count += il::write(entry, "Weight", weightOf(m, id, base));
+        const Day* d = dayOf(id);
+        float turn = season < 0 || !d ? 1 : seasons::weigh(season, d->rain, d->storm);
+        count += il::write(entry, "Weight", weightOf(m, id, base) * turn);
     }
     return count;
 }
 
 static void choose() {
-    int want = mix;
-    if (applied == want) return;
+    int want = mix, season = seasons::current();
+    if (applied == want && inSeason == season) return;
     std::string before = current();
     if (before.empty()) return;
-    int count = weigh((Mix)want);
+    int count = weigh((Mix)want, season);
     bool again = !begun && want && daily(before);
-    begun = true, applied = want;
+    begun = true, applied = want, inSeason = season;
     if (again) il::call(manager.object, "SetRandomWeatherSequence");
     logf("weather: %s, %d kinds of day set, today %s", mixNames()[(size_t)want].c_str(), count, current().c_str());
 }
 
 static void forget() {
     manager.set(nullptr);
-    own.clear(), begun = false, applied = -1, hosting = false;
+    own.clear(), begun = false, applied = -1, inSeason = -2, hosting = false;
     std::lock_guard g(lock);
     today.clear();
 }
@@ -83,7 +86,7 @@ static void tick(const Frame& f) {
 }
 
 static void leave() {
-    if (il::alive(manager.object) && applied > 0) weigh(Mix::Own);
+    if (il::alive(manager.object) && applied >= 0) weigh(Mix::Own, -1);
     forget();
 }
 
